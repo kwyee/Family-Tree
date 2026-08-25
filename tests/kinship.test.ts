@@ -1,0 +1,202 @@
+import { describe, it, expect } from 'vitest';
+import { buildGraph } from '../src/lib/kinship/graph';
+import { computeHonorifics } from '../src/lib/kinship/honorific';
+import { englishKinship } from '../src/lib/kinship/english';
+import type { Person, Relationship } from '../src/lib/types';
+
+let seq = 0;
+function person(id: string, gender: 'male' | 'female', birth: string | null): Person {
+  return {
+    id,
+    tree_id: 't',
+    name_en: id,
+    name_zh: '',
+    gender,
+    nicknames: [],
+    occupations: [],
+    photo_path: null,
+    created_by: null,
+    phone: '',
+    email: '',
+    birth_date: birth,
+    birth_place: '',
+    death_date: null,
+    death_place: '',
+    bio_md: '',
+    bio_short: '',
+    created_at: '',
+    updated_at: '',
+  };
+}
+function rel(type: Relationship['type'], a: string, b: string, ended = false): Relationship {
+  return {
+    id: `r${seq++}`,
+    tree_id: 't',
+    person_a: a,
+    person_b: b,
+    type,
+    start_date: null,
+    ended,
+    end_date: null,
+    desc_short: '',
+    desc_md: '',
+    created_at: '',
+  };
+}
+
+// 4-generation fixture family, "me" is a man born 1990.
+const people: Person[] = [
+  person('me', 'male', '1990-01-01'),
+  person('wife', 'female', '1991-01-01'),
+  person('bro', 'male', '1988-01-01'), // older brother
+  person('sis', 'female', '1993-01-01'), // younger sister
+  person('broSon', 'male', '2015-01-01'),
+  person('sisSon', 'male', '2016-01-01'),
+  person('dad', 'male', '1960-01-01'),
+  person('mom', 'female', '1962-01-01'),
+  person('uncleP', 'male', '1955-01-01'), // dad's older brother 伯父
+  person('unclePwife', 'female', '1957-01-01'),
+  person('auntP', 'female', '1965-01-01'), // dad's younger sister 姑姑
+  person('auntPhusb', 'male', '1963-01-01'),
+  person('cousinP', 'male', '1985-01-01'), // 堂哥
+  person('cousinPdau', 'female', '2012-01-01'), // cousin's daughter
+  person('uncleM', 'male', '1958-01-01'), // mom's older brother 舅舅
+  person('uncleMwife', 'female', '1959-01-01'), // 舅妈
+  person('auntM', 'female', '1966-01-01'), // mom's younger sister
+  person('cousinM', 'female', '1992-01-01'), // 表妹
+  person('gfP', 'male', '1930-01-01'),
+  person('gmP', 'female', '1932-01-01'),
+  person('gfM', 'male', '1934-01-01'),
+  person('gmM', 'female', '1936-01-01'),
+  person('ggfP', 'male', '1905-01-01'),
+  person('wifeMom', 'female', '1965-01-01'),
+];
+
+const rels: Relationship[] = [
+  rel('marriage', 'me', 'wife'),
+  rel('parent', 'dad', 'me'),
+  rel('parent', 'mom', 'me'),
+  rel('parent', 'dad', 'bro'),
+  rel('parent', 'mom', 'bro'),
+  rel('parent', 'dad', 'sis'),
+  rel('parent', 'mom', 'sis'),
+  rel('parent', 'bro', 'broSon'),
+  rel('parent', 'sis', 'sisSon'),
+  rel('marriage', 'dad', 'mom'),
+  rel('parent', 'gfP', 'dad'),
+  rel('parent', 'gmP', 'dad'),
+  rel('parent', 'gfP', 'uncleP'),
+  rel('parent', 'gmP', 'uncleP'),
+  rel('parent', 'gfP', 'auntP'),
+  rel('parent', 'gmP', 'auntP'),
+  rel('marriage', 'gfP', 'gmP'),
+  rel('marriage', 'uncleP', 'unclePwife'),
+  rel('marriage', 'auntP', 'auntPhusb', true), // divorced
+  rel('parent', 'uncleP', 'cousinP'),
+  rel('parent', 'unclePwife', 'cousinP'),
+  rel('parent', 'cousinP', 'cousinPdau'),
+  rel('parent', 'gfM', 'mom'),
+  rel('parent', 'gmM', 'mom'),
+  rel('parent', 'gfM', 'uncleM'),
+  rel('parent', 'gfM', 'auntM'),
+  rel('marriage', 'gfM', 'gmM'),
+  rel('marriage', 'uncleM', 'uncleMwife'),
+  rel('parent', 'auntM', 'cousinM'),
+  rel('parent', 'ggfP', 'gfP'),
+  rel('parent', 'wifeMom', 'wife'),
+];
+
+const g = buildGraph(people, rels);
+
+function zh(target: string): string[] {
+  return computeHonorifics(g, 'me', target).map((h) => h.simplified);
+}
+
+describe('Chinese honorifics from "me"', () => {
+  it('immediate family', () => {
+    expect(zh('dad')).toContain('爸爸');
+    expect(zh('mom')).toContain('妈妈');
+    expect(zh('bro')).toEqual(['哥哥']);
+    expect(zh('sis')).toEqual(['妹妹']);
+    expect(zh('wife')).toContain('老婆');
+  });
+
+  it('grandparents distinguish paternal vs maternal', () => {
+    expect(zh('gfP')).toContain('爷爷');
+    expect(zh('gmP')).toContain('奶奶');
+    expect(zh('gfM')).toContain('外公');
+    expect(zh('gmM')).toContain('外婆');
+    expect(zh('ggfP')).toContain('曾祖父');
+  });
+
+  it('aunts and uncles', () => {
+    expect(zh('uncleP')).toContain('伯父');
+    expect(zh('auntP')[0]).toMatch(/姑/);
+    expect(zh('uncleM')[0]).toMatch(/舅/); // 大舅 (mom's older brother)
+    expect(zh('uncleMwife')[0]).toMatch(/舅妈|舅母/);
+    expect(zh('auntM')[0]).toMatch(/姨/);
+    expect(zh('auntPhusb')[0]).toMatch(/姑丈|姑父/);
+  });
+
+  it('cousins use 堂/表 and age', () => {
+    expect(zh('cousinP')).toEqual(['堂哥']);
+    expect(zh('cousinM')[0]).toMatch(/[表姨]妹/); // 姨(表)妹: maternal aunt's younger daughter
+  });
+
+  it('nephews distinguish brother vs sister side', () => {
+    expect(zh('broSon')[0]).toMatch(/侄/);
+    expect(zh('sisSon')[0]).toMatch(/外甥/);
+  });
+
+  it('in-laws through spouse', () => {
+    expect(zh('wifeMom')).toContain('岳母');
+  });
+
+  it('Cantonese mode uses 广东话 terms with jyutping', () => {
+    const zhHK = (target: string) =>
+      computeHonorifics(g, 'me', target, undefined, true).map((h) => h.traditional);
+    expect(zhHK('gfP')[0]).toBe('阿爺');
+    expect(zhHK('gmP')[0]).toBe('阿嫲');
+    expect(zhHK('gfM')[0]).toBe('阿公');
+    expect(zhHK('gmM')[0]).toBe('阿婆');
+    expect(zhHK('uncleM')[0]).toBe('舅父');
+    const h = computeHonorifics(g, 'me', 'gfP', undefined, true)[0];
+    expect(h.pinyin).toBe('aa3 je4'); // jyutping, not pinyin
+  });
+
+  it('traditional + pinyin renderings', () => {
+    const h = computeHonorifics(g, 'me', 'gfM')[0];
+    expect(h.traditional).toBe('外公');
+    expect(h.pinyin.replace(/\s/g, '')).toBe('wàigōng');
+    const h2 = computeHonorifics(g, 'me', 'cousinP')[0];
+    expect(h2.traditional).toBe('堂哥');
+  });
+});
+
+describe('English kinship phrasing', () => {
+  const en = (t: string) => englishKinship(g, 'me', t);
+
+  it('direct line and siblings', () => {
+    expect(en('dad')).toBe('father');
+    expect(en('gfM')).toBe('grandfather');
+    expect(en('ggfP')).toBe('great-grandfather');
+    expect(en('bro')).toBe('brother');
+  });
+
+  it('aunts, uncles, nephews', () => {
+    expect(en('uncleP')).toBe('uncle');
+    expect(en('auntM')).toBe('aunt');
+    expect(en('broSon')).toBe('nephew');
+  });
+
+  it('cousins and removed', () => {
+    expect(en('cousinP')).toBe('first cousin');
+    expect(en('cousinM')).toBe('first cousin');
+    expect(en('cousinPdau')).toBe('first cousin once removed');
+  });
+
+  it('affinal phrasing', () => {
+    expect(en('unclePwife')).toBe("uncle's wife");
+    expect(en('wifeMom')).toBe("wife's mother");
+  });
+});

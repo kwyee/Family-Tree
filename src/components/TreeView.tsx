@@ -1,0 +1,541 @@
+'use client';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
+import { ReactFlowProvider, type Edge } from '@xyflow/react';
+import { createClient } from '@/lib/supabase/client';
+import type { Person, Relationship, TreeMember, Profile, Recording } from '@/lib/types';
+import { DEFAULT_PROFILE, displayName } from '@/lib/types';
+import { createOps, type HistoryEntry } from '@/lib/ops';
+import { buildGraph, findPathsFrom } from '@/lib/kinship/graph';
+import { computeHorizon } from '@/lib/kinship/horizon';
+import { computeHonorifics, type Honorific } from '@/lib/kinship/honorific';
+import { englishKinship } from '@/lib/kinship/english';
+import { computeLayout } from '@/lib/layout';
+import { buildSearchIndex } from '@/lib/search';
+import { formatHonorific } from '@/lib/format';
+import { TreeCanvas } from './TreeCanvas';
+import type { PersonFlowNode } from './PersonNode';
+import { PersonPanel, PersonForm } from './PersonPanel';
+import { RelationshipPanel } from './RelationshipPanel';
+import { SearchBar } from './SearchBar';
+
+type Selection =
+  | { kind: 'person'; id: string }
+  | { kind: 'rel'; id: string }
+  | { kind: 'new-person' }
+  | null;
+
+export function TreeView({ treeId, treeName }: { treeId: string; treeName: string }) {
+  const supabase = useMemo(() => createClient(), []);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [rels, setRels] = useState<Relationship[]>([]);
+  const [members, setMembers] = useState<TreeMember[]>([]);
+  const [userId, setUserId] = useState<string | null>(null);
+  const [viewAsId, setViewAsId] = useState<string | null>(null); // local lens only, never widens visibility
+  const [undoStack, setUndoStack] = useState<HistoryEntry[]>([]);
+  const [redoStack, setRedoStack] = useState<HistoryEntry[]>([]);
+  // Unsaved-changes guard: forms report dirty state; selection changes confirm first.
+  const dirtyRef = useRef(false);
+  const setDirty = useCallback((d: boolean) => {
+    dirtyRef.current = d;
+  }, []);
+  const [profile, setProfile] = useState<Omit<Profile, 'user_id'>>(DEFAULT_PROFILE);
+  const [recordingRows, setRecordingRows] = useState<Recording[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  const [selection, setSelection] = useState<Selection>(null);
+  const changeSelection = useCallback(
+    (next: Selection) => {
+      if (dirtyRef.current && !confirm('Discard unsaved changes?')) return;
+      dirtyRef.current = false;
+      setSelection(next);
+    },
+    []
+  );
+  const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
+
+  const reload = useCallback(async () => {
+    const {
+      data: { user },
+    } = await supabase.auth.getUser();
+    setUserId(user?.id ?? null);
+    const [p, r, m, prof, rec] = await Promise.all([
+      supabase.from('people').select('*').eq('tree_id', treeId).order('birth_date'),
+      supabase.from('relationships').select('*').eq('tree_id', treeId),
+      supabase.from('tree_members').select('*').eq('tree_id', treeId),
+      user
+        ? supabase.from('profiles').select('*').eq('user_id', user.id).maybeSingle()
+        : Promise.resolve({ data: null }),
+      supabase
+        .from('recordings')
+        .select('*')
+        .eq('tree_id', treeId)
+        .order('created_at', { ascending: false }),
+    ]);
+    setPeople((p.data as Person[]) ?? []);
+    setRels((r.data as Relationship[]) ?? []);
+    setMembers((m.data as TreeMember[]) ?? []);
+    if (prof.data) {
+      const rest = { ...(prof.data as Profile) } as Partial<Profile>;
+      delete rest.user_id;
+      setProfile(rest as Omit<Profile, 'user_id'>);
+    }
+    setRecordingRows((rec.data as Recording[]) ?? []);
+    setLoading(false);
+  }, [supabase, treeId]);
+
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch on mount
+    reload();
+  }, [reload]);
+
+  const myMember = useMemo(
+    () => members.find((m) => m.user_id === userId) ?? null,
+    [members, userId]
+  );
+  const canEdit = myMember?.role === 'owner' || myMember?.role === 'editor';
+  const myMeId = myMember?.me_person_id ?? null;
+  // People someone is (or will be, via pending invite) linked to — cannot be deleted.
+  const claimedIds = useMemo(
+    () => new Set(members.map((m) => m.me_person_id).filter(Boolean) as string[]),
+    [members]
+  );
+
+  // Latest recording per subject ('person:<id>' / 'term:<simplified>'); rows are newest-first.
+  const latestRecordings = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const r of recordingRows) {
+      const key = r.subject_kind === 'person' ? `person:${r.person_id}` : `term:${r.term_key}`;
+      if (!map.has(key)) map.set(key, r.storage_path);
+    }
+    return map;
+  }, [recordingRows]);
+
+  // Visibility: my kinship horizon plus anyone I added myself. No horizon yet
+  // (owner bootstrapping their first person) → see everything.
+  const fullGraph = useMemo(() => buildGraph(people, rels), [people, rels]);
+  const visibleIds = useMemo(() => {
+    if (!myMeId || !fullGraph.people.has(myMeId)) return null;
+    const h = computeHorizon(fullGraph, myMeId);
+    for (const p of people) {
+      if (p.created_by && p.created_by === userId) h.add(p.id);
+    }
+    return h;
+  }, [fullGraph, myMeId, people, userId]);
+
+  const visiblePeople = useMemo(
+    () => (visibleIds ? people.filter((p) => visibleIds.has(p.id)) : people),
+    [people, visibleIds]
+  );
+  const hiddenPeople = useMemo(
+    () => (visibleIds ? people.filter((p) => !visibleIds.has(p.id)) : []),
+    [people, visibleIds]
+  );
+  const visibleRels = useMemo(
+    () =>
+      visibleIds
+        ? rels.filter((r) => visibleIds.has(r.person_a) && visibleIds.has(r.person_b))
+        : rels,
+    [rels, visibleIds]
+  );
+
+  const graph = useMemo(() => buildGraph(visiblePeople, visibleRels), [visiblePeople, visibleRels]);
+
+  // Signed URLs for the profile photos of visible people (photos bucket is private).
+  const [photoUrls, setPhotoUrls] = useState<Map<string, string>>(new Map());
+  useEffect(() => {
+    const paths = visiblePeople.map((p) => p.photo_path).filter(Boolean) as string[];
+    if (!paths.length) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- no-op unless clearing stale URLs
+      setPhotoUrls((prev) => (prev.size ? new Map() : prev));
+      return;
+    }
+    let cancelled = false;
+    supabase.storage
+      .from('photos')
+      .createSignedUrls(paths, 3600)
+      .then(({ data }) => {
+        if (cancelled || !data) return;
+        const m = new Map<string, string>();
+        for (const d of data) if (d.path && d.signedUrl) m.set(d.path, d.signedUrl);
+        setPhotoUrls(m);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visiblePeople, supabase]);
+
+  const photoUrlFor = useCallback(
+    (p: Person) => (p.photo_path ? (photoUrls.get(p.photo_path) ?? null) : null),
+    [photoUrls]
+  );
+
+  // Honorific perspective: my own person, or a temporary "view as" lens.
+  // The lens never widens visibility — it only recomputes titles.
+  const perspectiveId =
+    viewAsId && graph.people.has(viewAsId) ? viewAsId : myMeId;
+  // TTS speaks as the perspective person, so match the voice to their gender.
+  const voiceGender = (perspectiveId && graph.people.get(perspectiveId)?.gender) || null;
+
+  const { honorifics, english } = useMemo(() => {
+    const hon = new Map<string, Honorific[]>();
+    const eng = new Map<string, string | null>();
+    if (perspectiveId && graph.people.has(perspectiveId)) {
+      const paths = findPathsFrom(graph, perspectiveId);
+      for (const p of visiblePeople) {
+        if (p.id === perspectiveId) continue;
+        const path = paths.get(p.id);
+        if (!path) continue;
+        hon.set(p.id, computeHonorifics(graph, perspectiveId, p.id, path, profile.use_cantonese));
+        eng.set(p.id, englishKinship(graph, perspectiveId, p.id, path));
+      }
+    }
+    return { honorifics: hon, english: eng };
+  }, [graph, perspectiveId, visiblePeople, profile.use_cantonese]);
+
+  const searchIndex = useMemo(
+    () => buildSearchIndex(visiblePeople, honorifics, english),
+    [visiblePeople, honorifics, english]
+  );
+
+  const layout = useMemo(
+    () => computeLayout(visiblePeople, visibleRels, collapsed),
+    [visiblePeople, visibleRels, collapsed]
+  );
+
+  const toggleCollapse = useCallback((id: string) => {
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }, []);
+
+  const nodes: PersonFlowNode[] = useMemo(() => {
+    const hasChildren = new Set(
+      visibleRels
+        .filter((r) => r.type === 'parent' || r.type === 'adoptive_parent')
+        .map((r) => r.person_a)
+    );
+    return visiblePeople
+      .filter((p) => layout.positions.has(p.id))
+      .map((p) => {
+        const h = honorifics.get(p.id)?.[0] ?? null;
+        return {
+          id: p.id,
+          type: 'person' as const,
+          position: layout.positions.get(p.id)!,
+          data: {
+            person: p,
+            honorific: h ? formatHonorific(h, profile) : null,
+            english: profile.show_cousin_removed ? (english.get(p.id) ?? null) : null,
+            isMe: p.id === perspectiveId,
+            hasChildren: hasChildren.has(p.id),
+            isCollapsed: collapsed.has(p.id),
+            recordingPath: h ? (latestRecordings.get(`term:${h.simplified}`) ?? null) : null,
+            photoUrl: photoUrlFor(p),
+            voiceGender,
+            cantonese: profile.use_cantonese,
+            onToggleCollapse: toggleCollapse,
+          },
+          selected: selection?.kind === 'person' && selection.id === p.id,
+        };
+      });
+  }, [visiblePeople, visibleRels, layout, honorifics, english, profile, perspectiveId, collapsed, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender]);
+
+  const edges: Edge[] = useMemo(() => {
+    const out: Edge[] = [];
+    for (const r of visibleRels) {
+      const pa = layout.positions.get(r.person_a);
+      const pb = layout.positions.get(r.person_b);
+      if (!pa || !pb) continue;
+      if (r.type === 'parent' || r.type === 'adoptive_parent') {
+        out.push({
+          id: r.id,
+          source: r.person_a,
+          target: r.person_b,
+          sourceHandle: 'b',
+          targetHandle: 't',
+          type: 'smoothstep',
+          style: {
+            stroke: '#a8a29e',
+            strokeWidth: 1.5,
+            strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
+          },
+        });
+      } else {
+        const [left, right] = pa.x <= pb.x ? [r.person_a, r.person_b] : [r.person_b, r.person_a];
+        out.push({
+          id: r.id,
+          source: left,
+          target: right,
+          sourceHandle: 'rs',
+          targetHandle: 'lt',
+          type: 'straight',
+          style: {
+            stroke: '#f43f5e',
+            strokeWidth: 2,
+            opacity: r.ended ? 0.3 : 0.9,
+            strokeDasharray: r.ended ? '6 5' : undefined,
+          },
+        });
+      }
+    }
+    return out;
+  }, [visibleRels, layout]);
+
+  // Undo/redo: every tree mutation records its inverse (see lib/ops.ts).
+  const recordHistory = useCallback((entry: HistoryEntry) => {
+    setUndoStack((s) => [...s.slice(-49), entry]);
+    setRedoStack([]);
+  }, []);
+  const ops = useMemo(() => createOps(supabase, recordHistory), [supabase, recordHistory]);
+
+  const undo = useCallback(async () => {
+    const entry = undoStack[undoStack.length - 1];
+    if (!entry) return;
+    setUndoStack((s) => s.slice(0, -1));
+    await entry.undo();
+    setRedoStack((s) => [...s, entry]);
+    reload();
+  }, [undoStack, reload]);
+
+  const redo = useCallback(async () => {
+    const entry = redoStack[redoStack.length - 1];
+    if (!entry) return;
+    setRedoStack((s) => s.slice(0, -1));
+    await entry.redo();
+    setUndoStack((s) => [...s, entry]);
+    reload();
+  }, [redoStack, reload]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'z') return;
+      const t = e.target as HTMLElement;
+      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
+        return; // leave text-field undo alone
+      e.preventDefault();
+      if (e.shiftKey) redo();
+      else undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo]);
+
+  // Temporary lens: recompute honorifics from another person's seat.
+  // "Me" itself is fixed at invite time and never changes.
+  const viewAs = useCallback(
+    (personId: string) => setViewAsId(personId === myMeId ? null : personId),
+    [myMeId]
+  );
+
+  // Owner bootstrap: the first person you create becomes "you" (permanently).
+  const onPersonCreated = useCallback(
+    async (personId: string | null) => {
+      if (personId && myMember && !myMember.me_person_id) {
+        await supabase
+          .from('tree_members')
+          .update({ me_person_id: personId })
+          .eq('id', myMember.id);
+      }
+      changeSelection(null);
+      reload();
+    },
+    [myMember, supabase, reload, changeSelection]
+  );
+
+  const selectedPerson =
+    selection?.kind === 'person'
+      ? (visiblePeople.find((p) => p.id === selection.id) ?? null)
+      : null;
+  const selectedRel =
+    selection?.kind === 'rel' ? (visibleRels.find((r) => r.id === selection.id) ?? null) : null;
+  const mePerson = myMeId ? people.find((p) => p.id === myMeId) : null;
+  const viewAsPerson =
+    perspectiveId && perspectiveId !== myMeId
+      ? people.find((p) => p.id === perspectiveId)
+      : null;
+
+  return (
+    <div className="h-dvh w-full overflow-hidden">
+      {/* Header */}
+      <header className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-center gap-2 p-3">
+        <div className="pointer-events-auto flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 shadow-sm backdrop-blur">
+          <Link href="/" className="text-stone-400 hover:text-stone-700" title="All trees">
+            ←
+          </Link>
+          <span className="text-sm font-semibold">{treeName}</span>
+          <Link
+            href={`/tree/${treeId}/settings`}
+            className="text-xs text-stone-400 underline hover:text-stone-700"
+          >
+            family settings
+          </Link>
+        </div>
+        <div className="pointer-events-auto">
+          <SearchBar
+            index={searchIndex}
+            people={visiblePeople}
+            honorifics={honorifics}
+            onPick={(id) => {
+              changeSelection({ kind: 'person', id });
+              setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1 }));
+            }}
+          />
+        </div>
+        {canEdit && (
+          <button
+            onClick={() => changeSelection({ kind: 'new-person' })}
+            className="pointer-events-auto rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-stone-700"
+          >
+            + Person
+          </button>
+        )}
+        {canEdit && (
+          <span className="pointer-events-auto flex items-center gap-1 rounded-full bg-white/95 px-2 py-1 shadow-sm">
+            <button
+              onClick={undo}
+              disabled={!undoStack.length}
+              title={undoStack.length ? `Undo ${undoStack[undoStack.length - 1].label} (⌘Z)` : 'Nothing to undo'}
+              className="rounded-full px-2 py-0.5 text-sm text-stone-600 hover:bg-stone-100 disabled:opacity-30"
+            >
+              ↶
+            </button>
+            <button
+              onClick={redo}
+              disabled={!redoStack.length}
+              title={redoStack.length ? `Redo ${redoStack[redoStack.length - 1].label} (⇧⌘Z)` : 'Nothing to redo'}
+              className="rounded-full px-2 py-0.5 text-sm text-stone-600 hover:bg-stone-100 disabled:opacity-30"
+            >
+              ↷
+            </button>
+          </span>
+        )}
+        {viewAsPerson ? (
+          <span className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-800 shadow-sm">
+            Viewing as <b>{displayName(viewAsPerson)}</b>
+            <button
+              onClick={() => setViewAsId(null)}
+              className="rounded-full bg-amber-200 px-2 py-0.5 font-medium hover:bg-amber-300"
+              title="Back to your own perspective"
+            >
+              ↩ me
+            </button>
+          </span>
+        ) : mePerson ? (
+          <span className="pointer-events-auto rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-800 shadow-sm">
+            You are <b>{displayName(mePerson)}</b>
+          </span>
+        ) : (
+          people.length > 0 && (
+            <span className="pointer-events-auto rounded-full bg-white/95 px-3 py-1.5 text-xs text-stone-500 shadow-sm">
+              Add yourself to see honorifics
+            </span>
+          )
+        )}
+      </header>
+
+      {/* Canvas */}
+      {loading ? (
+        <div className="flex h-full items-center justify-center text-stone-400">Loading…</div>
+      ) : visiblePeople.length === 0 ? (
+        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+          <p className="text-stone-500">
+            {people.length === 0
+              ? 'This tree is empty. Start by adding yourself — you will be permanently linked to that person.'
+              : 'No one in the tree is within your family horizon yet.'}
+          </p>
+          {canEdit && people.length === 0 && (
+            <button
+              onClick={() => changeSelection({ kind: 'new-person' })}
+              className="rounded-full bg-stone-900 px-5 py-2 text-sm font-medium text-white"
+            >
+              + Add yourself
+            </button>
+          )}
+        </div>
+      ) : (
+        <ReactFlowProvider>
+          <TreeCanvas
+            nodes={nodes}
+            edges={edges}
+            focus={focus}
+            onSelectPerson={(id) => changeSelection({ kind: 'person', id })}
+            onSelectRelationship={(id) => changeSelection({ kind: 'rel', id })}
+            onClearSelection={() => changeSelection(null)}
+          />
+        </ReactFlowProvider>
+      )}
+
+      {/* Panels */}
+      {selectedPerson && (
+        <PersonPanel
+          treeId={treeId}
+          person={selectedPerson}
+          people={visiblePeople}
+          hiddenPeople={hiddenPeople}
+          relationships={visibleRels}
+          honorifics={honorifics.get(selectedPerson.id) ?? []}
+          english={english.get(selectedPerson.id) ?? null}
+          profile={profile}
+          canEdit={!!canEdit}
+          isMe={selectedPerson.id === perspectiveId}
+          isClaimed={claimedIds.has(selectedPerson.id)}
+          photoUrl={photoUrlFor(selectedPerson)}
+          voiceGender={voiceGender}
+          cantonese={profile.use_cantonese}
+          ops={ops}
+          onDirtyChange={setDirty}
+          recordings={latestRecordings}
+          onClose={() => changeSelection(null)}
+          onChanged={reload}
+          onViewAs={viewAs}
+          onSelectPerson={(id) => {
+            changeSelection({ kind: 'person', id });
+            setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1 }));
+          }}
+          onSelectRelationship={(id) => changeSelection({ kind: 'rel', id })}
+        />
+      )}
+      {selectedRel && (
+        <RelationshipPanel
+          relationship={selectedRel}
+          people={visiblePeople}
+          canEdit={!!canEdit}
+          ops={ops}
+          onDirtyChange={setDirty}
+          onClose={() => changeSelection(null)}
+          onChanged={reload}
+        />
+      )}
+      {selection?.kind === 'new-person' && (
+        <div className="pointer-events-auto fixed inset-x-0 bottom-0 z-20 max-h-[80dvh] overflow-y-auto rounded-t-2xl border border-stone-200 bg-white p-4 shadow-2xl sm:inset-x-auto sm:right-4 sm:top-16 sm:bottom-4 sm:w-[380px] sm:max-h-none sm:rounded-2xl">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-lg font-semibold">New person</h2>
+            <button
+              onClick={() => changeSelection(null)}
+              className="rounded-full px-2 text-stone-400 hover:text-stone-700"
+            >
+              ✕
+            </button>
+          </div>
+          <PersonForm
+            treeId={treeId}
+            person={null}
+            ops={ops}
+            onDirtyChange={setDirty}
+            onDone={onPersonCreated}
+            onCancel={() => changeSelection(null)}
+          />
+          <p className="mt-2 text-[10px] text-stone-400">
+            {!myMeId
+              ? 'This person will be permanently linked as you.'
+              : 'After saving, open the person and use “+ Add relative” to connect them. Unconnected people are visible only to you until linked.'}
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,160 @@
+import relationship from 'relationship.js';
+import modes from 'relationship.js/mode';
+import { pinyin } from 'pinyin-pro';
+import ToJyutping from 'to-jyutping';
+import * as OpenCC from 'opencc-js';
+import type { KinGraph, Step } from './graph';
+import { findPath } from './graph';
+
+// Cantonese (广东/香港) kinship terms: 老窦, 阿爺, 阿嫲, 阿公, 阿婆, 舅父…
+relationship.setMode('guangdong', modes.guangdong.data);
+
+export const toTraditional = OpenCC.Converter({ from: 'cn', to: 'tw' });
+export const toSimplified = OpenCC.Converter({ from: 'tw', to: 'cn' });
+
+export interface Honorific {
+  simplified: string;
+  traditional: string;
+  /** romanization: pinyin (Mandarin) or jyutping (Cantonese) */
+  pinyin: string;
+}
+
+/**
+ * Convert a graph path into simplified-Chinese relationship chains like 爸爸的哥哥的儿子.
+ *
+ * Consecutive parent→child hops through a shared parent are collapsed into an explicit
+ * sibling segment (哥哥/妹妹...) so relationship.js doesn't treat e.g.
+ * 爸爸的爸爸的儿子的儿子 as possibly "my own brother". When relative age between the
+ * siblings is unknown, both older/younger variants are produced (results get unioned).
+ *
+ * Returns [] if a gender needed along the path is unknown.
+ */
+export function pathToChains(g: KinGraph, meId: string, path: Step[]): string[] {
+  // Options per segment; chains are the cartesian product.
+  const segOptions: string[][] = [];
+  let prevId = meId;
+  for (let i = 0; i < path.length; i++) {
+    const step = path[i];
+    const next = path[i + 1];
+    // p --parent--> A --child--> B (B != p): B is p's sibling.
+    if (step.type === 'parent' && next?.type === 'child' && next.to !== prevId) {
+      const sib = g.people.get(next.to);
+      const before = g.people.get(prevId);
+      if (!sib?.gender) return [];
+      const older = sib.gender === 'male' ? '哥哥' : '姐姐';
+      const younger = sib.gender === 'male' ? '弟弟' : '妹妹';
+      if (sib.birth_date && before?.birth_date) {
+        segOptions.push([sib.birth_date < before.birth_date ? older : younger]);
+      } else {
+        segOptions.push([older, younger]);
+      }
+      prevId = next.to;
+      i++; // consumed two steps
+      continue;
+    }
+    const person = g.people.get(step.to);
+    if (!person?.gender) return [];
+    if (step.type === 'parent') segOptions.push([person.gender === 'male' ? '爸爸' : '妈妈']);
+    else if (step.type === 'child') segOptions.push([person.gender === 'male' ? '儿子' : '女儿']);
+    else segOptions.push([person.gender === 'male' ? '丈夫' : '妻子']);
+    prevId = step.to;
+  }
+
+  let chains: string[] = [''];
+  for (const options of segOptions) {
+    const next: string[] = [];
+    for (const c of chains)
+      for (const o of options) next.push(c ? `${c}的${o}` : o);
+    chains = next.slice(0, 8); // cap combinatorial growth
+  }
+  return chains;
+}
+
+const OLDER_YOUNGER_PAIRS: [string, string][] = [
+  ['哥', '弟'],
+  ['姐', '妹'],
+  ['兄', '弟'],
+  ['姊', '妹'],
+];
+
+/**
+ * When results include both older/younger variants of the same term (e.g. 堂哥/堂弟)
+ * and we know both birth dates for a same-generation relative, keep the right one.
+ */
+function disambiguateByAge(
+  terms: string[],
+  meBirth: string | null,
+  targetBirth: string | null,
+  sameGeneration: boolean
+): string[] {
+  if (!sameGeneration || !meBirth || !targetBirth || terms.length < 2) return terms;
+  const targetOlder = targetBirth < meBirth;
+  const drop = new Set<string>();
+  for (const a of terms) {
+    for (const b of terms) {
+      if (a === b || a.length !== b.length) continue;
+      const diff: number[] = [];
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
+      if (diff.length !== 1) continue;
+      const i = diff[0];
+      for (const [older, younger] of OLDER_YOUNGER_PAIRS) {
+        if (a[i] === older && b[i] === younger) drop.add(targetOlder ? b : a);
+      }
+    }
+  }
+  const filtered = terms.filter((t) => !drop.has(t));
+  return filtered.length ? filtered : terms;
+}
+
+export function toHonorific(simplified: string, cantonese = false): Honorific {
+  const traditional = toTraditional(simplified);
+  return {
+    simplified,
+    traditional,
+    pinyin: cantonese ? ToJyutping.getJyutpingText(traditional) : pinyin(simplified),
+  };
+}
+
+/** Compute the Chinese honorific(s) "me" uses to address `target`. Pass `precomputedPath` (from findPathsFrom) to skip path-finding. `cantonese` switches to Cantonese (广东话) terms with jyutping. */
+export function computeHonorifics(
+  g: KinGraph,
+  meId: string,
+  targetId: string,
+  precomputedPath?: Step[],
+  cantonese = false
+): Honorific[] {
+  const me = g.people.get(meId);
+  const target = g.people.get(targetId);
+  if (!me || !target) return [];
+  if (meId === targetId) return [toHonorific('自己', cantonese)];
+
+  const path = precomputedPath ?? findPath(g, meId, targetId);
+  if (!path) return [];
+  const chains = pathToChains(g, meId, path);
+  if (!chains.length) return [];
+
+  const sex = me.gender === 'female' ? 0 : 1;
+  const seen = new Set<string>();
+  let terms: string[] = [];
+  for (const chain of chains) {
+    let result: string[] = [];
+    try {
+      result = relationship({ text: chain, sex, mode: cantonese ? 'guangdong' : 'default' }) ?? [];
+    } catch {
+      // ignore malformed chains
+    }
+    for (const t of result) {
+      if (t !== '自己' && !seen.has(t)) {
+        seen.add(t);
+        terms.push(t);
+      }
+    }
+  }
+  if (!terms.length) return [];
+
+  const ups = path.filter((s) => s.type === 'parent').length;
+  const downs = path.filter((s) => s.type === 'child').length;
+  terms = disambiguateByAge(terms, me.birth_date, target.birth_date, ups === downs);
+
+  return terms.slice(0, 3).map((t) => toHonorific(t, cantonese));
+}

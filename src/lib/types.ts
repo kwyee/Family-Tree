@@ -1,0 +1,92 @@
+export type Gender = 'male' | 'female';
+
+export interface Tree {
+  id: string;
+  name: string;
+  owner_id: string;
+  created_at: string;
+}
+
+export interface Person {
+  id: string;
+  tree_id: string;
+  name_en: string;
+  name_zh: string;
+  gender: Gender | null;
+  nicknames: string[];
+  occupations: string[];
+  phone: string;
+  email: string;
+  birth_date: string | null;
+  birth_place: string;
+  death_date: string | null;
+  death_place: string;
+  bio_md: string;
+  bio_short: string;
+  photo_path: string | null;
+  /** auto-created connector (e.g. unknown shared parent of siblings); cleared on edit */
+  placeholder: boolean;
+  created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export type RelationshipType = 'parent' | 'adoptive_parent' | 'marriage' | 'partner';
+
+export interface Relationship {
+  id: string;
+  tree_id: string;
+  /** for parent types: person_a is the parent, person_b the child */
+  person_a: string;
+  person_b: string;
+  type: RelationshipType;
+  start_date: string | null;
+  ended: boolean;
+  end_date: string | null;
+  desc_short: string;
+  desc_md: string;
+  created_at: string;
+}
+
+export interface TreeMember {
+  id: string;
+  tree_id: string;
+  user_id: string | null;
+  invited_email: string | null;
+  role: 'owner' | 'editor' | 'viewer';
+  me_person_id: string | null;
+  created_at: string;
+}
+
+export interface Recording {
+  id: string;
+  tree_id: string;
+  subject_kind: 'person' | 'term';
+  person_id: string | null;
+  term_key: string | null;
+  storage_path: string;
+  uploaded_by: string | null;
+  created_at: string;
+}
+
+export interface Profile {
+  user_id: string;
+  show_pinyin: boolean;
+  show_traditional: boolean;
+  show_simplified: boolean;
+  show_cousin_removed: boolean;
+  /** use Cantonese (广东话) kinship terms with jyutping romanization */
+  use_cantonese: boolean;
+}
+
+export const DEFAULT_PROFILE: Omit<Profile, 'user_id'> = {
+  show_pinyin: true,
+  show_traditional: true,
+  show_simplified: false,
+  show_cousin_removed: true,
+  use_cantonese: false,
+};
+
+export function displayName(p: Person): string {
+  return p.name_en || p.name_zh || p.nicknames[0] || 'Unnamed';
+}

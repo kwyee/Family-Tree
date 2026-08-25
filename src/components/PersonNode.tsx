@@ -1,0 +1,139 @@
+'use client';
+import { memo } from 'react';
+import { Handle, Position, useStore, type NodeProps, type Node } from '@xyflow/react';
+import type { Person } from '@/lib/types';
+import type { HonorificDisplay } from '@/lib/format';
+import { formatDates } from '@/lib/format';
+import { AudioButton } from './AudioButton';
+
+export type PersonNodeData = {
+  person: Person;
+  honorific: HonorificDisplay | null;
+  english: string | null;
+  isMe: boolean;
+  hasChildren: boolean;
+  isCollapsed: boolean;
+  recordingPath: string | null; // latest recording for the honorific term
+  photoUrl: string | null;
+  voiceGender: 'male' | 'female' | null;
+  cantonese: boolean;
+  onToggleCollapse: (id: string) => void;
+};
+
+export type PersonFlowNode = Node<PersonNodeData, 'person'>;
+
+function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
+  const zoom = useStore((s) => s.transform[2]);
+  const { person: p, honorific: h, english, isMe } = data;
+  const deceased = !!p.death_date;
+
+  const handles = (
+    <>
+      <Handle type="target" position={Position.Top} id="t" className="!opacity-0" />
+      <Handle type="source" position={Position.Bottom} id="b" className="!opacity-0" />
+      <Handle type="source" position={Position.Right} id="rs" className="!opacity-0" />
+      <Handle type="target" position={Position.Left} id="lt" className="!opacity-0" />
+    </>
+  );
+
+  // Far zoom: just a dot — the photo if there is one, else an initial.
+  if (zoom < 0.3) {
+    const initial = (p.name_zh || p.name_en || '?').slice(0, 1);
+    return (
+      <div
+        className={`flex h-[96px] w-[190px] items-center justify-center`}
+      >
+        {handles}
+        {data.photoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={data.photoUrl}
+            alt={initial}
+            className={`h-16 w-16 rounded-full object-cover ${deceased ? 'opacity-60 grayscale' : ''} ${
+              isMe ? 'ring-4 ring-amber-400' : ''
+            } ${selected ? 'ring-4 ring-amber-300' : ''}`}
+          />
+        ) : (
+          <div
+            className={`flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold ${
+              isMe ? 'bg-amber-400 text-white' : deceased ? 'bg-stone-300 text-stone-600' : 'bg-stone-700 text-white'
+            } ${selected ? 'ring-4 ring-amber-300' : ''}`}
+          >
+            {initial}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  const compact = zoom < 0.6;
+
+  return (
+    <div
+      className={`h-[96px] w-[190px] rounded-xl border bg-white px-3 py-2 shadow-sm transition-shadow ${
+        selected ? 'border-amber-500 ring-2 ring-amber-300' : 'border-stone-300'
+      } ${isMe ? 'outline outline-2 outline-amber-400' : ''} ${deceased ? 'bg-stone-100' : ''}`}
+    >
+      {handles}
+      <div className="flex items-start justify-between gap-1">
+        {data.photoUrl && !compact && (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+            src={data.photoUrl}
+            alt=""
+            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ring-1 ring-stone-200 ${
+              deceased ? 'opacity-70 grayscale' : ''
+            }`}
+          />
+        )}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-semibold leading-tight">
+            {p.name_zh && <span className="mr-1">{p.name_zh}</span>}
+            {(!compact || !p.name_zh) && <span className="text-stone-600 font-normal">{p.name_en}</span>}
+          </div>
+          {h ? (
+            <div className="mt-0.5 leading-tight">
+              <span className="text-base font-medium text-rose-700">{h.hanzi}</span>
+              {!compact && h.pinyin && (
+                <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
+              )}
+              {!compact && english && (
+                <div className="text-[10px] text-stone-500 truncate">{english}</div>
+              )}
+            </div>
+          ) : isMe ? (
+            <div className="mt-0.5 text-base font-medium text-amber-600">我 me</div>
+          ) : null}
+        </div>
+        {h && !compact && (
+          <AudioButton
+            text={h.speak}
+            recordingPath={data.recordingPath}
+            voiceGender={data.voiceGender}
+            cantonese={data.cantonese}
+            size="sm"
+          />
+        )}
+      </div>
+      {!compact && (
+        <div className="absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px] text-stone-400">
+          <span>{formatDates(p.birth_date, p.death_date)}</span>
+          {data.hasChildren && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                data.onToggleCollapse(p.id);
+              }}
+              className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-600 hover:bg-stone-200"
+              title={data.isCollapsed ? 'Expand descendants' : 'Collapse descendants'}
+            >
+              {data.isCollapsed ? '▸ expand' : '▾ collapse'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export const PersonNode = memo(PersonNodeInner);
