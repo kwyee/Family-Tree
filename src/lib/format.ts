@@ -31,6 +31,11 @@ export function formatHonorific(
   };
 }
 
+/** Sentence-case a kinship phrase for standalone display ("aunt" → "Aunt"). */
+export function capitalize(s: string): string {
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
 export function formatDates(birth: string | null, death: string | null): string {
   if (!birth && !death) return '';
   const y = (d: string | null) => (d ? d.slice(0, 4) : '');

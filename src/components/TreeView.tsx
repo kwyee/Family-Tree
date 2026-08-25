@@ -371,7 +371,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             href={`/tree/${treeId}/settings`}
             className="text-xs text-stone-400 underline hover:text-stone-700"
           >
-            family settings
+            Family settings
           </Link>
         </div>
         <div className="pointer-events-auto">

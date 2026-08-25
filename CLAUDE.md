@@ -32,6 +32,11 @@ Vercel project `family-tree` is already linked to team sequoiacap. Need access? 
 - Honorific languages: Mandarin (default) and Cantonese via relationship.js's 广东 mode
   (registered in src/lib/kinship/honorific.ts; profile flag `use_cantonese` switches terms,
   jyutping romanization via to-jyutping, and zh-HK TTS voice preference)
+- Adding a sibling to someone with no parent on record auto-creates a placeholder
+  parent ("Parent of X and Y", people.placeholder=true, gender null) linking both, as
+  one undoable step (ops.addRelative helperPersonRows). Placeholders render dashed/
+  italic with a badge; editing the person clears the flag. Kinship stays correct
+  because sibling chains collapse the parent hop (its gender is never consulted).
 - Undo/redo: all tree mutations go through src/lib/ops.ts (command pattern, inverse recorded
   per op); never call supabase.from('people'|'relationships') mutations directly from
   components. Media files and membership changes are not undoable by design; replaced

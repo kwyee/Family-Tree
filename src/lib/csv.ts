@@ -17,6 +17,7 @@ const PEOPLE_COLUMNS = [
   'bio_short',
   'bio_md',
   'photo_path',
+  'placeholder',
 ] as const;
 
 const REL_COLUMNS = [
@@ -50,6 +51,7 @@ export function peopleToCsv(people: Person[]): string {
       p.bio_short,
       p.bio_md,
       p.photo_path ?? '',
+      p.placeholder ? 'true' : '',
     ]),
   });
 }
@@ -102,6 +104,7 @@ export function parsePeopleCsv(csv: string, treeId: string): ParsedImport['peopl
     bio_short: (row.bio_short ?? '').slice(0, 140),
     bio_md: row.bio_md ?? '',
     photo_path: nul(row.photo_path ?? ''),
+    placeholder: (row.placeholder ?? '').toLowerCase() === 'true',
   }));
 }
 

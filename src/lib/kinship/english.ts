@@ -37,6 +37,13 @@ export function englishKinship(
   const first = path[0];
   const last = path[path.length - 1];
 
+  // My own spouse: "your husband/wife" (not "husband's you")
+  if (path.length === 1 && first.type === 'spouse') {
+    const base = byGender(target.gender, 'husband', 'wife', 'spouse');
+    const ended = g.spouses.get(meId)?.find((s) => s.id === targetId)?.ended;
+    return ended ? `your ex-${base}` : `your ${base}`;
+  }
+
   // Relative's spouse: "<blood term>'s husband/wife"
   if (last.type === 'spouse' && path.length >= 2) {
     const viaId = pathEndBefore(path, meId);

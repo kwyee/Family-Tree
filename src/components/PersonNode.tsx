@@ -3,7 +3,7 @@ import { memo } from 'react';
 import { Handle, Position, useStore, type NodeProps, type Node } from '@xyflow/react';
 import type { Person } from '@/lib/types';
 import type { HonorificDisplay } from '@/lib/format';
-import { formatDates } from '@/lib/format';
+import { capitalize, formatDates } from '@/lib/format';
 import { AudioButton } from './AudioButton';
 
 export type PersonNodeData = {
@@ -119,7 +119,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
                 <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
               )}
               {!compact && english && (
-                <div className="text-[10px] text-stone-500 truncate">{english}</div>
+                <div className="text-[10px] text-stone-500 truncate">{capitalize(english)}</div>
               )}
             </div>
           ) : isMe ? (
@@ -148,7 +148,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
               className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-600 hover:bg-stone-200"
               title={data.isCollapsed ? 'Expand descendants' : 'Collapse descendants'}
             >
-              {data.isCollapsed ? '▸ expand' : '▾ collapse'}
+              {data.isCollapsed ? '▸ Expand' : '▾ Collapse'}
             </button>
           )}
         </div>

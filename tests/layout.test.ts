@@ -12,6 +12,7 @@ const person = (id: string, birth: string): Person => ({
   nicknames: [],
   occupations: [],
   photo_path: null,
+  placeholder: false,
   created_by: null,
   phone: '',
   email: '',

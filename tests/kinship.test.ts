@@ -15,6 +15,7 @@ function person(id: string, gender: 'male' | 'female', birth: string | null): Pe
     nicknames: [],
     occupations: [],
     photo_path: null,
+    placeholder: false,
     created_by: null,
     phone: '',
     email: '',
@@ -173,6 +174,24 @@ describe('Chinese honorifics from "me"', () => {
   });
 });
 
+describe('siblings linked via a genderless placeholder parent', () => {
+  const ph = { ...person('ph', 'male', null), gender: null, placeholder: true };
+  const g2 = buildGraph(
+    [person('a', 'male', '1990-01-01'), person('b', 'female', '1993-01-01'), ph],
+    [rel('parent', 'ph', 'a'), rel('parent', 'ph', 'b')]
+  );
+
+  it('sibling honorifics work (parent hop is collapsed, its gender unused)', () => {
+    expect(computeHonorifics(g2, 'a', 'b').map((h) => h.simplified)).toEqual(['妹妹']);
+    expect(computeHonorifics(g2, 'b', 'a').map((h) => h.simplified)).toEqual(['哥哥']);
+    expect(englishKinship(g2, 'a', 'b')).toBe('sister');
+  });
+
+  it('the placeholder itself gets no honorific while its gender is unknown', () => {
+    expect(computeHonorifics(g2, 'a', 'ph')).toEqual([]);
+  });
+});
+
 describe('English kinship phrasing', () => {
   const en = (t: string) => englishKinship(g, 'me', t);
 
@@ -198,5 +217,10 @@ describe('English kinship phrasing', () => {
   it('affinal phrasing', () => {
     expect(en('unclePwife')).toBe("uncle's wife");
     expect(en('wifeMom')).toBe("wife's mother");
+  });
+
+  it('own spouse is "your wife/husband", not "wife\'s you"', () => {
+    expect(en('wife')).toBe('your wife');
+    expect(englishKinship(g, 'wife', 'me')).toBe('your husband');
   });
 });

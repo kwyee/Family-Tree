@@ -21,6 +21,7 @@ const person = (id: string): Person => ({
   bio_md: '',
   bio_short: '',
   photo_path: null,
+  placeholder: false,
   created_by: null,
   created_at: '',
   updated_at: '',

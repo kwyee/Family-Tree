@@ -155,7 +155,7 @@ export default function TreeSettingsPage({ params }: { params: Promise<{ id: str
                   onClick={() => removeMember(m)}
                   className="text-xs text-red-600 hover:underline"
                 >
-                  remove
+                  Remove
                 </button>
               )}
             </li>

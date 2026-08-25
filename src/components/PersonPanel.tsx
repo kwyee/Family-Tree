@@ -11,10 +11,10 @@ import { AudioButton } from './AudioButton';
 import { Recorder } from './Recorder';
 
 const REL_LABEL: Record<Relationship['type'], string> = {
-  parent: 'parent of',
-  adoptive_parent: 'adoptive parent of',
-  marriage: 'married to',
-  partner: 'partner of',
+  parent: 'Parent of',
+  adoptive_parent: 'Adoptive parent of',
+  marriage: 'Married to',
+  partner: 'Partner of',
 };
 
 interface PersonPanelProps {
@@ -157,7 +157,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
             );
           })}
           {profile.show_cousin_removed && english && (
-            <p className="mt-1 text-xs text-stone-500">Your {english}</p>
+            <p className="mt-1 text-xs text-stone-500">Your {english.replace(/^your /, '')}</p>
           )}
         </div>
       )}
@@ -249,11 +249,18 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           {myRels.map((r) => {
             const otherId = r.person_a === p.id ? r.person_b : r.person_a;
             const other = props.people.find((x) => x.id === otherId);
+            // Gender-specific labels for the panel person's side when known.
+            const gendered = (male: string, female: string, neutral: string) =>
+              p.gender === 'male' ? male : p.gender === 'female' ? female : neutral;
             const label =
               r.type === 'parent' || r.type === 'adoptive_parent'
                 ? r.person_a === p.id
-                  ? REL_LABEL[r.type]
-                  : 'child of'
+                  ? r.type === 'adoptive_parent'
+                    ? gendered('Adoptive father of', 'Adoptive mother of', 'Adoptive parent of')
+                    : gendered('Father of', 'Mother of', 'Parent of')
+                  : r.type === 'adoptive_parent'
+                    ? gendered('Adopted son of', 'Adopted daughter of', 'Adopted child of')
+                    : gendered('Son of', 'Daughter of', 'Child of')
                 : REL_LABEL[r.type];
             return (
               <li key={r.id} className="flex items-center justify-between gap-2">
@@ -270,7 +277,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
                   className="shrink-0 text-xs text-stone-400 hover:text-stone-700"
                   title="Edit relationship"
                 >
-                  edit
+                  Edit
                 </button>
               </li>
             );
