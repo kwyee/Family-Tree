@@ -119,6 +119,13 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
 
   return (
     <div className="space-y-4 text-sm">
+      {p.placeholder && (
+        <div className="rounded-xl border border-dashed border-amber-300 bg-amber-50 p-3 text-xs text-amber-700">
+          <span className="font-semibold">Placeholder</span> — added automatically to link
+          siblings. Edit ✎ to fill in the real parent&apos;s details; saving makes them a
+          normal person.
+        </div>
+      )}
       {/* Honorifics from "me" perspective */}
       {honorifics.length > 0 && (
         <div className="rounded-xl bg-rose-50 p-3">
@@ -371,14 +378,23 @@ function AddRelativeForm({
     )
     .map((r) => r.person_a);
 
-  const relRowsFor = (otherId: string): Record<string, unknown>[] => {
+  // Sibling with no parent on record: a placeholder parent is auto-created to link them.
+  const needsPlaceholderParent = kind === 'sibling' && anchorParentIds.length === 0;
+
+  const relRowsFor = (otherId: string, helperIds: string[] = []): Record<string, unknown>[] => {
     if (kind === 'sibling') {
-      return anchorParentIds.map((pid) => ({
-        tree_id: treeId,
-        type: 'parent',
-        person_a: pid,
-        person_b: otherId,
-      }));
+      if (anchorParentIds.length) {
+        return anchorParentIds.map((pid) => ({
+          tree_id: treeId,
+          type: 'parent',
+          person_a: pid,
+          person_b: otherId,
+        }));
+      }
+      return helperIds.flatMap((pid) => [
+        { tree_id: treeId, type: 'parent', person_a: pid, person_b: anchor.id },
+        { tree_id: treeId, type: 'parent', person_a: pid, person_b: otherId },
+      ]);
     }
     const rel =
       kind === 'child'
@@ -410,12 +426,6 @@ function AddRelativeForm({
       alert('Give the new person a name.');
       return;
     }
-    if (kind === 'sibling' && anchorParentIds.length === 0) {
-      alert(
-        `Siblings share a parent — add ${displayName(anchor)}'s parent first, then add siblings.`
-      );
-      return;
-    }
     if (existingId && duplicateExists(existingId)) {
       alert('That relationship already exists.');
       return;
@@ -429,7 +439,26 @@ function AddRelativeForm({
           name_zh: nameZh.trim(),
           gender: gender || null,
         };
-    const ok = await ops.addRelative(newPersonRow, relRowsFor, existingId || undefined);
+    let helperRows: Record<string, unknown>[] | undefined;
+    if (needsPlaceholderParent) {
+      const sibling = existingId
+        ? [...people, ...hiddenPeople].find((x) => x.id === existingId)
+        : null;
+      const siblingName = sibling ? displayName(sibling) : nameEn.trim() || nameZh.trim();
+      helperRows = [
+        {
+          tree_id: treeId,
+          name_en: `Parent of ${displayName(anchor)} and ${siblingName}`,
+          placeholder: true,
+        },
+      ];
+    }
+    const ok = await ops.addRelative(
+      newPersonRow,
+      relRowsFor,
+      existingId || undefined,
+      helperRows
+    );
     setBusy(false);
     if (ok) onDone();
   };
@@ -472,6 +501,13 @@ function AddRelativeForm({
           )}
         </select>
       </div>
+      {needsPlaceholderParent && (
+        <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
+          {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
+          … and …”) will be added to link the siblings. Edit it later to fill in the real
+          parent.
+        </p>
+      )}
       {!existingId && (
         <div className="flex gap-2">
           <input
@@ -631,6 +667,8 @@ export function PersonForm({
       death_place: f.death_place.trim(),
       bio_short: f.bio_short.slice(0, 140),
       bio_md: f.bio_md,
+      // Editing a placeholder promotes it to a normal person.
+      placeholder: false,
       updated_at: new Date().toISOString(),
     };
     if (person) {

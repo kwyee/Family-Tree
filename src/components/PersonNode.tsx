@@ -53,6 +53,14 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
               isMe ? 'ring-4 ring-amber-400' : ''
             } ${selected ? 'ring-4 ring-amber-300' : ''}`}
           />
+        ) : p.placeholder ? (
+          <div
+            className={`flex h-16 w-16 items-center justify-center rounded-full border-2 border-dashed border-stone-400 bg-white text-2xl font-semibold text-stone-400 ${
+              selected ? 'ring-4 ring-amber-300' : ''
+            }`}
+          >
+            ?
+          </div>
         ) : (
           <div
             className={`flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold ${
@@ -72,9 +80,16 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
     <div
       className={`h-[96px] w-[190px] rounded-xl border bg-white px-3 py-2 shadow-sm transition-shadow ${
         selected ? 'border-amber-500 ring-2 ring-amber-300' : 'border-stone-300'
-      } ${isMe ? 'outline outline-2 outline-amber-400' : ''} ${deceased ? 'bg-stone-100' : ''}`}
+      } ${isMe ? 'outline outline-2 outline-amber-400' : ''} ${deceased ? 'bg-stone-100' : ''} ${
+        p.placeholder ? 'border-dashed bg-stone-50' : ''
+      }`}
     >
       {handles}
+      {p.placeholder && (
+        <span className="absolute -top-2 left-3 rounded-full border border-dashed border-stone-400 bg-white px-1.5 text-[9px] uppercase tracking-wide text-stone-400">
+          placeholder
+        </span>
+      )}
       <div className="flex items-start justify-between gap-1">
         {data.photoUrl && !compact && (
           // eslint-disable-next-line @next/next/no-img-element
@@ -87,9 +102,15 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           />
         )}
         <div className="min-w-0 flex-1">
-          <div className="truncate text-sm font-semibold leading-tight">
+          <div
+            className={`truncate text-sm leading-tight ${
+              p.placeholder ? 'italic font-normal text-stone-400' : 'font-semibold'
+            }`}
+          >
             {p.name_zh && <span className="mr-1">{p.name_zh}</span>}
-            {(!compact || !p.name_zh) && <span className="text-stone-600 font-normal">{p.name_en}</span>}
+            {(!compact || !p.name_zh) && (
+              <span className={p.placeholder ? '' : 'text-stone-600 font-normal'}>{p.name_en}</span>
+            )}
           </div>
           {h ? (
             <div className="mt-0.5 leading-tight">

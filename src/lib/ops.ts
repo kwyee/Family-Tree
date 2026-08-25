@@ -157,8 +157,25 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
       return true;
     },
 
-    async addRelative(newPersonRow, relRowsFor, existingOtherId) {
-      let createdPerson: Person | null = null;
+    async addRelative(newPersonRow, relRowsFor, existingOtherId, helperPersonRows) {
+      const createdPeople: Person[] = [];
+      const rollbackPeople = async () => {
+        if (createdPeople.length)
+          await supabase
+            .from('people')
+            .delete()
+            .in('id', createdPeople.map((p) => p.id));
+      };
+      const helperIds: string[] = [];
+      for (const row of helperPersonRows ?? []) {
+        const { data, error } = await supabase.from('people').insert(row).select('*').single();
+        if (error || !data) {
+          await rollbackPeople();
+          return fail(error?.message);
+        }
+        createdPeople.push(data as Person);
+        helperIds.push((data as Person).id);
+      }
       let otherId = existingOtherId ?? null;
       if (newPersonRow) {
         const { data, error } = await supabase
@@ -166,12 +183,18 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
           .insert(newPersonRow)
           .select('*')
           .single();
-        if (error || !data) return fail(error?.message);
-        createdPerson = data as Person;
-        otherId = createdPerson.id;
+        if (error || !data) {
+          await rollbackPeople();
+          return fail(error?.message);
+        }
+        createdPeople.push(data as Person);
+        otherId = (data as Person).id;
       }
-      if (!otherId) return fail('No person selected');
-      const rows = relRowsFor(otherId);
+      if (!otherId) {
+        await rollbackPeople();
+        return fail('No person selected');
+      }
+      const rows = relRowsFor(otherId, helperIds);
       let savedRels: Relationship[] = [];
       if (rows.length) {
         const { data: relData, error: relErr } = await supabase
@@ -179,7 +202,7 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
           .insert(rows)
           .select('*');
         if (relErr || !relData) {
-          if (createdPerson) await supabase.from('people').delete().eq('id', createdPerson.id);
+          await rollbackPeople();
           return fail(
             relErr?.message.includes('relationships_unique_pair')
               ? 'That relationship already exists.'
@@ -193,10 +216,10 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
         label: 'add relative',
         undo: async () => {
           if (relIds.length) await supabase.from('relationships').delete().in('id', relIds);
-          if (createdPerson) await supabase.from('people').delete().eq('id', createdPerson.id);
+          await rollbackPeople();
         },
         redo: async () => {
-          if (createdPerson) await reinsertPerson(createdPerson);
+          for (const p of createdPeople) await reinsertPerson(p);
           if (savedRels.length) await supabase.from('relationships').insert(savedRels);
         },
       });
