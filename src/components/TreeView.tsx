@@ -3,17 +3,28 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ReactFlowProvider, type Edge } from '@xyflow/react';
 import { createClient } from '@/lib/supabase/client';
-import type { Person, Relationship, TreeMember, Profile, Recording } from '@/lib/types';
+import type {
+  Person,
+  Relationship,
+  TreeMember,
+  Profile,
+  Recording,
+  HonorificOverride,
+} from '@/lib/types';
 import { DEFAULT_PROFILE, displayName } from '@/lib/types';
 import { createOps, type HistoryEntry } from '@/lib/ops';
 import { buildGraph, findPathsFrom } from '@/lib/kinship/graph';
 import { computeHorizon } from '@/lib/kinship/horizon';
-import { computeHonorifics, type Honorific } from '@/lib/kinship/honorific';
+import {
+  computeHonorifics,
+  applyHonorificOverride,
+  type DisplayHonorific,
+} from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
 import { computeLayout } from '@/lib/layout';
 import { buildSearchIndex } from '@/lib/search';
 import { formatHonorific } from '@/lib/format';
-import { TreeCanvas } from './TreeCanvas';
+import { TreeCanvas, type Focus } from './TreeCanvas';
 import type { PersonFlowNode } from './PersonNode';
 import { PersonPanel, PersonForm } from './PersonPanel';
 import { RelationshipPanel } from './RelationshipPanel';
@@ -44,22 +55,22 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   const [loading, setLoading] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [selection, setSelection] = useState<Selection>(null);
-  const changeSelection = useCallback(
-    (next: Selection) => {
-      if (dirtyRef.current && !confirm('Discard unsaved changes?')) return;
-      dirtyRef.current = false;
-      setSelection(next);
-    },
-    []
-  );
-  const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
+  // Returns false when the user keeps their unsaved changes (callers skip focus etc).
+  const changeSelection = useCallback((next: Selection): boolean => {
+    if (dirtyRef.current && !confirm('Discard unsaved changes?')) return false;
+    dirtyRef.current = false;
+    setSelection(next);
+    return true;
+  }, []);
+  const [focus, setFocus] = useState<Focus | null>(null);
+  const [overrides, setOverrides] = useState<Map<string, HonorificOverride>>(new Map());
 
   const reload = useCallback(async () => {
     const {
       data: { user },
     } = await supabase.auth.getUser();
     setUserId(user?.id ?? null);
-    const [p, r, m, prof, rec] = await Promise.all([
+    const [p, r, m, prof, rec, ovr] = await Promise.all([
       supabase.from('people').select('*').eq('tree_id', treeId).order('birth_date'),
       supabase.from('relationships').select('*').eq('tree_id', treeId),
       supabase.from('tree_members').select('*').eq('tree_id', treeId),
@@ -71,6 +82,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
         .select('*')
         .eq('tree_id', treeId)
         .order('created_at', { ascending: false }),
+      supabase.from('honorific_overrides').select('*').eq('tree_id', treeId),
     ]);
     setPeople((p.data as Person[]) ?? []);
     setRels((r.data as Relationship[]) ?? []);
@@ -81,6 +93,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       setProfile(rest as Omit<Profile, 'user_id'>);
     }
     setRecordingRows((rec.data as Recording[]) ?? []);
+    setOverrides(
+      new Map(((ovr.data as HonorificOverride[]) ?? []).map((o) => [o.term_key, o]))
+    );
     setLoading(false);
   }, [supabase, treeId]);
 
@@ -88,6 +103,34 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     // eslint-disable-next-line react-hooks/set-state-in-effect -- async data fetch on mount
     reload();
   }, [reload]);
+
+  // Live collaboration: other members' edits refresh this view automatically.
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const scheduleReload = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(reload, 400);
+    };
+    const channel = supabase.channel(`tree-${treeId}`);
+    for (const table of [
+      'people',
+      'relationships',
+      'recordings',
+      'tree_members',
+      'honorific_overrides',
+    ]) {
+      channel.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table, filter: `tree_id=eq.${treeId}` },
+        scheduleReload
+      );
+    }
+    channel.subscribe();
+    return () => {
+      if (timer) clearTimeout(timer);
+      supabase.removeChannel(channel);
+    };
+  }, [supabase, treeId, reload]);
 
   const myMember = useMemo(
     () => members.find((m) => m.user_id === userId) ?? null,
@@ -178,7 +221,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   const voiceGender = (perspectiveId && graph.people.get(perspectiveId)?.gender) || null;
 
   const { honorifics, english } = useMemo(() => {
-    const hon = new Map<string, Honorific[]>();
+    const hon = new Map<string, DisplayHonorific[]>();
     const eng = new Map<string, string | null>();
     if (perspectiveId && graph.people.has(perspectiveId)) {
       const paths = findPathsFrom(graph, perspectiveId);
@@ -186,12 +229,30 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
         if (p.id === perspectiveId) continue;
         const path = paths.get(p.id);
         if (!path) continue;
-        hon.set(p.id, computeHonorifics(graph, perspectiveId, p.id, path, profile.use_cantonese));
+        hon.set(
+          p.id,
+          computeHonorifics(graph, perspectiveId, p.id, path, profile.use_cantonese).map((h) =>
+            applyHonorificOverride(h, overrides.get(h.simplified), profile.use_cantonese)
+          )
+        );
         eng.set(p.id, englishKinship(graph, perspectiveId, p.id, path));
       }
     }
     return { honorifics: hon, english: eng };
-  }, [graph, perspectiveId, visiblePeople, profile.use_cantonese]);
+  }, [graph, perspectiveId, visiblePeople, profile.use_cantonese, overrides]);
+
+  // First frame: center on "you" so the tree opens with your own honorific
+  // context instead of a zoomed-out (or clipped) whole-tree fit.
+  const didInitialFocus = useRef(false);
+  const meIdRef = useRef<string | null>(null);
+  meIdRef.current = myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null;
+  // After the canvas initializes (its fitView has applied), glide in to "you".
+  const onCanvasReady = useCallback(() => {
+    if (didInitialFocus.current) return;
+    didInitialFocus.current = true;
+    const id = meIdRef.current;
+    if (id) setTimeout(() => setFocus({ id, nonce: 1, mode: 'center' }), 250);
+  }, []);
 
   const searchIndex = useMemo(
     () => buildSearchIndex(visiblePeople, honorifics, english),
@@ -340,10 +401,25 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           .update({ me_person_id: personId })
           .eq('id', myMember.id);
       }
-      changeSelection(null);
-      reload();
+      changeSelection(personId ? { kind: 'person', id: personId } : null);
+      await reload();
+      if (personId) setFocus((f) => ({ id: personId, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
     },
     [myMember, supabase, reload, changeSelection]
+  );
+
+  // Merging is not undoable (relationships get re-pointed in place), so the
+  // history stacks are cleared to avoid replaying stale inverses.
+  const onMerged = useCallback(
+    (targetId: string) => {
+      setUndoStack([]);
+      setRedoStack([]);
+      dirtyRef.current = false;
+      setSelection({ kind: 'person', id: targetId });
+      reload();
+      setFocus((f) => ({ id: targetId, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
+    },
+    [reload]
   );
 
   const selectedPerson =
@@ -380,8 +456,8 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             people={visiblePeople}
             honorifics={honorifics}
             onPick={(id) => {
-              changeSelection({ kind: 'person', id });
-              setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1 }));
+              if (changeSelection({ kind: 'person', id }))
+                setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode: 'center' }));
             }}
           />
         </div>
@@ -390,7 +466,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             onClick={() => changeSelection({ kind: 'new-person' })}
             className="pointer-events-auto rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white shadow-sm hover:bg-stone-700"
           >
-            + Person
+            +<span className="hidden sm:inline"> Person</span>
           </button>
         )}
         {canEdit && (
@@ -462,7 +538,11 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             nodes={nodes}
             edges={edges}
             focus={focus}
-            onSelectPerson={(id) => changeSelection({ kind: 'person', id })}
+            onReady={onCanvasReady}
+            onSelectPerson={(id) => {
+              if (changeSelection({ kind: 'person', id }))
+                setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
+            }}
             onSelectRelationship={(id) => changeSelection({ kind: 'rel', id })}
             onClearSelection={() => changeSelection(null)}
           />
@@ -472,12 +552,15 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       {/* Panels */}
       {selectedPerson && (
         <PersonPanel
+          key={selectedPerson.id}
           treeId={treeId}
           person={selectedPerson}
           people={visiblePeople}
           hiddenPeople={hiddenPeople}
           relationships={visibleRels}
           honorifics={honorifics.get(selectedPerson.id) ?? []}
+          overrides={overrides}
+          onMerged={onMerged}
           english={english.get(selectedPerson.id) ?? null}
           profile={profile}
           canEdit={!!canEdit}
@@ -493,14 +576,15 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           onChanged={reload}
           onViewAs={viewAs}
           onSelectPerson={(id) => {
-            changeSelection({ kind: 'person', id });
-            setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1 }));
+            if (changeSelection({ kind: 'person', id }))
+              setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
           }}
           onSelectRelationship={(id) => changeSelection({ kind: 'rel', id })}
         />
       )}
       {selectedRel && (
         <RelationshipPanel
+          key={selectedRel.id}
           relationship={selectedRel}
           people={visiblePeople}
           canEdit={!!canEdit}
@@ -524,6 +608,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           <PersonForm
             treeId={treeId}
             person={null}
+            others={people}
             ops={ops}
             onDirtyChange={setDirty}
             onDone={onPersonCreated}

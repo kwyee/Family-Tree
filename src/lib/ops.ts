@@ -34,13 +34,14 @@ export interface TreeOps {
    * Create a new person (optional) and relationship row(s) to them as one undoable step.
    * `helperPersonRows` are extra people created alongside (e.g. a placeholder parent
    * linking new siblings); their ids are passed to `relRowsFor`.
+   * Resolves to { ok, newPersonId } — newPersonId is set when a person was created.
    */
   addRelative(
     newPersonRow: Record<string, unknown> | null,
     relRowsFor: (otherId: string, helperIds: string[]) => Record<string, unknown>[],
     existingOtherId?: string,
     helperPersonRows?: Record<string, unknown>[]
-  ): Promise<boolean>;
+  ): Promise<{ ok: boolean; newPersonId: string | null }>;
 }
 
 export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
@@ -158,6 +159,7 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
     },
 
     async addRelative(newPersonRow, relRowsFor, existingOtherId, helperPersonRows) {
+      const no = { ok: false, newPersonId: null };
       const createdPeople: Person[] = [];
       const rollbackPeople = async () => {
         if (createdPeople.length)
@@ -171,12 +173,14 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
         const { data, error } = await supabase.from('people').insert(row).select('*').single();
         if (error || !data) {
           await rollbackPeople();
-          return fail(error?.message);
+          fail(error?.message);
+          return no;
         }
         createdPeople.push(data as Person);
         helperIds.push((data as Person).id);
       }
       let otherId = existingOtherId ?? null;
+      let newPersonId: string | null = null;
       if (newPersonRow) {
         const { data, error } = await supabase
           .from('people')
@@ -185,14 +189,17 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
           .single();
         if (error || !data) {
           await rollbackPeople();
-          return fail(error?.message);
+          fail(error?.message);
+          return no;
         }
         createdPeople.push(data as Person);
         otherId = (data as Person).id;
+        newPersonId = otherId;
       }
       if (!otherId) {
         await rollbackPeople();
-        return fail('No person selected');
+        fail('No person selected');
+        return no;
       }
       const rows = relRowsFor(otherId, helperIds);
       let savedRels: Relationship[] = [];
@@ -203,11 +210,12 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
           .select('*');
         if (relErr || !relData) {
           await rollbackPeople();
-          return fail(
+          fail(
             relErr?.message.includes('relationships_unique_pair')
               ? 'That relationship already exists.'
               : relErr?.message
           );
+          return no;
         }
         savedRels = relData as Relationship[];
       }
@@ -223,7 +231,7 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
           if (savedRels.length) await supabase.from('relationships').insert(savedRels);
         },
       });
-      return true;
+      return { ok: true, newPersonId };
     },
   };
 }

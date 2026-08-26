@@ -3,12 +3,18 @@ import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { createClient } from '@/lib/supabase/client';
 import type { TreeOps } from '@/lib/ops';
-import type { Person, Relationship, Profile, Gender } from '@/lib/types';
+import type { Person, Relationship, Profile, Gender, HonorificOverride } from '@/lib/types';
 import { displayName } from '@/lib/types';
-import type { Honorific } from '@/lib/kinship/honorific';
-import { formatHonorific } from '@/lib/format';
+import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorific';
+import { formatHonorific, formatFullDate } from '@/lib/format';
+import { mergePeople } from '@/lib/merge';
 import { AudioButton } from './AudioButton';
 import { Recorder } from './Recorder';
+
+/** Names disambiguated with a birth year for pickers ("Debbie (b. 1961)"). */
+function pickerName(p: Person): string {
+  return p.birth_date ? `${displayName(p)} (b. ${p.birth_date.slice(0, 4)})` : displayName(p);
+}
 
 const REL_LABEL: Record<Relationship['type'], string> = {
   parent: 'Parent of',
@@ -24,7 +30,9 @@ interface PersonPanelProps {
   /** people outside the viewer's horizon — offered in "Add relative" to prevent duplicates */
   hiddenPeople: Person[];
   relationships: Relationship[];
-  honorifics: Honorific[];
+  honorifics: DisplayHonorific[];
+  /** the tree's honorific word overrides, keyed by original simplified term */
+  overrides: Map<string, HonorificOverride>;
   english: string | null;
   profile: Pick<Profile, 'show_pinyin' | 'show_traditional' | 'show_simplified' | 'show_cousin_removed'>;
   canEdit: boolean;
@@ -45,6 +53,8 @@ interface PersonPanelProps {
   onViewAs: (personId: string) => void;
   onSelectPerson: (id: string) => void;
   onSelectRelationship: (id: string) => void;
+  /** merge completed: history was invalidated, select the merge target */
+  onMerged: (targetId: string) => void;
 }
 
 export function PersonPanel(props: PersonPanelProps) {
@@ -99,10 +109,15 @@ export function PersonPanel(props: PersonPanelProps) {
 function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
   const { person: p, honorifics, english, profile, canEdit, isMe, recordings, treeId } = props;
   const [showAddRelative, setShowAddRelative] = useState(false);
+  const [overrideEditing, setOverrideEditing] = useState<string | null>(null);
+  const [showMerge, setShowMerge] = useState(false);
 
-  const myRels = props.relationships.filter(
-    (r) => r.person_a === p.id || r.person_b === p.id
-  );
+  // Group: who they're a child of, then spouses/partners, then their children.
+  const relOrder = (r: Relationship) =>
+    r.type === 'parent' || r.type === 'adoptive_parent' ? (r.person_b === p.id ? 0 : 2) : 1;
+  const myRels = props.relationships
+    .filter((r) => r.person_a === p.id || r.person_b === p.id)
+    .sort((a, b) => relOrder(a) - relOrder(b));
   const nameRec = recordings.get(`person:${p.id}`) ?? null;
 
   const deletePerson = async () => {
@@ -134,23 +149,55 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           </p>
           {honorifics.map((h) => {
             const d = formatHonorific(h, profile);
+            const overridden = props.overrides.has(h.origKey);
             return (
-              <div key={h.simplified} className="flex items-center gap-2 py-0.5">
-                <span className="text-xl font-semibold text-rose-700">{d.hanzi}</span>
-                {d.pinyin && <span className="text-rose-500">{d.pinyin}</span>}
-                <AudioButton
-                  text={d.speak}
-                  recordingPath={recordings.get(`term:${d.termKey}`) ?? null}
-                  voiceGender={props.voiceGender}
-                  cantonese={props.cantonese}
-                  size="sm"
-                />
-                {canEdit && (
-                  <Recorder
+              <div key={h.origKey} className="py-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xl font-semibold text-rose-700">{d.hanzi}</span>
+                  {d.pinyin && <span className="text-rose-500">{d.pinyin}</span>}
+                  <AudioButton
+                    text={d.speak}
+                    recordingPath={recordings.get(`term:${d.termKey}`) ?? null}
+                    voiceGender={props.voiceGender}
+                    cantonese={props.cantonese}
+                    size="sm"
+                  />
+                  {canEdit && (
+                    <Recorder
+                      treeId={treeId}
+                      subject={{ kind: 'term', termKey: d.termKey }}
+                      label={d.hanzi}
+                      onSaved={props.onChanged}
+                    />
+                  )}
+                  {canEdit && (
+                    <button
+                      onClick={() =>
+                        setOverrideEditing((cur) => (cur === h.origKey ? null : h.origKey))
+                      }
+                      title={
+                        overridden
+                          ? 'This family uses a custom word — edit it'
+                          : 'Use a different word for this in your family'
+                      }
+                      className={`text-xs underline decoration-dotted ${
+                        overridden ? 'text-amber-600' : 'text-rose-400 hover:text-rose-600'
+                      }`}
+                    >
+                      {overridden ? 'custom ✎' : '✎'}
+                    </button>
+                  )}
+                </div>
+                {overrideEditing === h.origKey && (
+                  <OverrideEditor
                     treeId={treeId}
-                    subject={{ kind: 'term', termKey: d.termKey }}
-                    label={d.hanzi}
-                    onSaved={props.onChanged}
+                    honorific={h}
+                    existing={props.overrides.get(h.origKey) ?? null}
+                    onDone={() => {
+                      setOverrideEditing(null);
+                      props.onChanged();
+                    }}
+                    onCancel={() => setOverrideEditing(null)}
                   />
                 )}
               </div>
@@ -190,7 +237,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           <>
             <dt className="text-stone-400">Born</dt>
             <dd>
-              {p.birth_date}
+              {formatFullDate(p.birth_date)}
               {p.birth_place && ` · ${p.birth_place}`}
             </dd>
           </>
@@ -199,7 +246,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           <>
             <dt className="text-stone-400">Died</dt>
             <dd>
-              {p.death_date}
+              {formatFullDate(p.death_date)}
               {p.death_place && ` · ${p.death_place}`}
             </dd>
           </>
@@ -312,16 +359,36 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
               Edit
             </button>
             {!props.isClaimed && (
-              <button
-                onClick={deletePerson}
-                className="rounded-full px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
-              >
-                Delete
-              </button>
+              <>
+                <button
+                  onClick={deletePerson}
+                  className="rounded-full px-3 py-1.5 text-xs text-red-600 hover:bg-red-50"
+                >
+                  Delete
+                </button>
+                <button
+                  onClick={() => setShowMerge((v) => !v)}
+                  title="This person is a duplicate — fold them into another person"
+                  className="rounded-full px-3 py-1.5 text-xs text-stone-500 hover:bg-stone-100"
+                >
+                  Merge…
+                </button>
+              </>
             )}
           </>
         )}
       </div>
+
+      {showMerge && (
+        <MergeForm
+          source={p}
+          people={props.people}
+          hiddenPeople={props.hiddenPeople}
+          relationships={props.relationships}
+          onMerged={props.onMerged}
+          onCancel={() => setShowMerge(false)}
+        />
+      )}
 
       {showAddRelative && (
         <AddRelativeForm
@@ -331,12 +398,223 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           hiddenPeople={props.hiddenPeople}
           relationships={props.relationships}
           ops={props.ops}
-          onDone={() => {
+          onDone={(newPersonId) => {
             setShowAddRelative(false);
             props.onChanged();
+            if (newPersonId) props.onSelectPerson(newPersonId);
           }}
         />
       )}
+    </div>
+  );
+}
+
+/** Fold a duplicate person into another: relationships and recordings move over. */
+function MergeForm({
+  source,
+  people,
+  hiddenPeople,
+  relationships,
+  onMerged,
+  onCancel,
+}: {
+  source: Person;
+  people: Person[];
+  hiddenPeople: Person[];
+  relationships: Relationship[];
+  onMerged: (targetId: string) => void;
+  onCancel: () => void;
+}) {
+  const [targetId, setTargetId] = useState('');
+  const [busy, setBusy] = useState(false);
+  const candidates = [...people, ...hiddenPeople].filter((x) => x.id !== source.id);
+
+  const run = async () => {
+    const target = candidates.find((x) => x.id === targetId);
+    if (!target) return;
+    if (
+      !confirm(
+        `Merge ${displayName(source)} into ${pickerName(target)}?\n\n` +
+          `Their relationships and recordings move to ${displayName(target)}; ` +
+          `${displayName(target)}'s own details (names, dates, photo) are kept unchanged. `
+        + `${displayName(source)} is then deleted. This cannot be undone.`
+      )
+    )
+      return;
+    setBusy(true);
+    const err = await mergePeople(createClient(), source, target, relationships);
+    setBusy(false);
+    if (err) alert(`Merge failed: ${err}`);
+    else onMerged(target.id);
+  };
+
+  return (
+    <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
+      <p className="text-xs text-stone-500">
+        Added twice by accident? Pick who this duplicate really is — their relationships and
+        recordings move over, then the duplicate is removed. Not undoable.
+      </p>
+      <div className="flex gap-2">
+        <select
+          value={targetId}
+          onChange={(e) => setTargetId(e.target.value)}
+          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+        >
+          <option value="">Merge {displayName(source)} into…</option>
+          {candidates.map((x) => (
+            <option key={x.id} value={x.id}>
+              {pickerName(x)}
+            </option>
+          ))}
+        </select>
+        <button
+          onClick={run}
+          disabled={!targetId || busy}
+          className="rounded-full bg-stone-900 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-40"
+        >
+          {busy ? 'Merging…' : 'Merge'}
+        </button>
+        <button onClick={onCancel} className="rounded-full px-2 text-xs text-stone-500">
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Editor for a per-family honorific word override. Type either hanzi form and
+ * the other script plus pinyin and jyutping fill in automatically (still
+ * editable). Recordings and TTS follow the new word.
+ */
+function OverrideEditor({
+  treeId,
+  honorific,
+  existing,
+  onDone,
+  onCancel,
+}: {
+  treeId: string;
+  honorific: DisplayHonorific;
+  existing: HonorificOverride | null;
+  onDone: () => void;
+  onCancel: () => void;
+}) {
+  const [f, setF] = useState({
+    traditional: existing?.traditional ?? honorific.traditional,
+    simplified: existing?.simplified ?? honorific.simplified,
+    pinyin: existing?.pinyin ?? '',
+    jyutping: existing?.jyutping ?? '',
+  });
+  const [busy, setBusy] = useState(false);
+
+  // Editing a hanzi field re-derives the other script and both romanizations.
+  const setHanzi = (which: 'traditional' | 'simplified', value: string) => {
+    const filled = fillHonorificForms(
+      which === 'traditional' ? { traditional: value } : { simplified: value }
+    );
+    setF({ ...filled, [which]: value });
+  };
+
+  const save = async () => {
+    const filled = fillHonorificForms({
+      traditional: f.traditional,
+      simplified: f.simplified,
+    });
+    const row = {
+      tree_id: treeId,
+      term_key: honorific.origKey,
+      traditional: f.traditional.trim() || filled.traditional,
+      simplified: f.simplified.trim() || filled.simplified,
+      pinyin: f.pinyin.trim() || filled.pinyin,
+      jyutping: f.jyutping.trim() || filled.jyutping,
+    };
+    if (!row.traditional && !row.simplified) {
+      alert('Enter the word in traditional or simplified characters.');
+      return;
+    }
+    setBusy(true);
+    const { error } = await createClient()
+      .from('honorific_overrides')
+      .upsert(row, { onConflict: 'tree_id,term_key' });
+    setBusy(false);
+    if (error) alert(error.message);
+    else onDone();
+  };
+
+  const remove = async () => {
+    if (!existing) return onCancel();
+    setBusy(true);
+    const { error } = await createClient()
+      .from('honorific_overrides')
+      .delete()
+      .eq('id', existing.id);
+    setBusy(false);
+    if (error) alert(error.message);
+    else onDone();
+  };
+
+  const input = 'w-full rounded-lg border border-stone-300 px-2 py-1 text-xs';
+  const lbl = 'block text-[10px] uppercase tracking-wide text-stone-400';
+
+  return (
+    <div className="mt-1 space-y-2 rounded-lg border border-rose-200 bg-white p-2">
+      <p className="text-[11px] text-stone-500">
+        Your family says it differently? Replace <b>{honorific.origKey}</b> everywhere in this
+        family tree. Type the characters — the rest fills in automatically. Recordings and
+        playback follow the new word.
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <label>
+          <span className={lbl}>Traditional 繁</span>
+          <input
+            className={input}
+            value={f.traditional}
+            onChange={(e) => setHanzi('traditional', e.target.value)}
+          />
+        </label>
+        <label>
+          <span className={lbl}>Simplified 简</span>
+          <input
+            className={input}
+            value={f.simplified}
+            onChange={(e) => setHanzi('simplified', e.target.value)}
+          />
+        </label>
+        <label>
+          <span className={lbl}>Pinyin</span>
+          <input
+            className={input}
+            value={f.pinyin}
+            onChange={(e) => setF({ ...f, pinyin: e.target.value })}
+          />
+        </label>
+        <label>
+          <span className={lbl}>Jyutping 粵拼</span>
+          <input
+            className={input}
+            value={f.jyutping}
+            onChange={(e) => setF({ ...f, jyutping: e.target.value })}
+          />
+        </label>
+      </div>
+      <div className="flex gap-2">
+        <button
+          onClick={save}
+          disabled={busy}
+          className="rounded-full bg-stone-900 px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
+        >
+          {busy ? 'Saving…' : 'Save for family'}
+        </button>
+        {existing && (
+          <button onClick={remove} disabled={busy} className="rounded-full px-2 text-xs text-red-600">
+            Remove override
+          </button>
+        )}
+        <button onClick={onCancel} className="rounded-full px-2 text-xs text-stone-500">
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }
@@ -361,7 +639,8 @@ function AddRelativeForm({
   hiddenPeople: Person[];
   relationships: Relationship[];
   ops: TreeOps;
-  onDone: () => void;
+  /** called with the created person's id (null when linking an existing person) */
+  onDone: (newPersonId: string | null) => void;
 }) {
   const [kind, setKindState] = useState<RelKind>('child');
   const [existingId, setExistingId] = useState('');
@@ -370,6 +649,29 @@ function AddRelativeForm({
   const [gender, setGender] = useState<Gender | ''>('');
   const [genderTouched, setGenderTouched] = useState(false);
   const [busy, setBusy] = useState(false);
+
+  // Anchor's spouses/partners — offered as co-parents when adding a child, so
+  // both parents get linked in one step (current spouses pre-checked).
+  const spouseLinks = relationships
+    .filter(
+      (r) =>
+        (r.type === 'marriage' || r.type === 'partner') &&
+        (r.person_a === anchor.id || r.person_b === anchor.id)
+    )
+    .map((r) => ({
+      id: r.person_a === anchor.id ? r.person_b : r.person_a,
+      ended: r.ended,
+    }));
+  const [coParentIds, setCoParentIds] = useState<Set<string>>(
+    () => new Set(spouseLinks.filter((s) => !s.ended).map((s) => s.id))
+  );
+  const toggleCoParent = (id: string) =>
+    setCoParentIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
 
   // For a spouse/partner, assume the opposite gender of the anchor (editable).
   const setKind = (k: RelKind) => {
@@ -403,16 +705,25 @@ function AddRelativeForm({
         { tree_id: treeId, type: 'parent', person_a: pid, person_b: otherId },
       ]);
     }
+    if (kind === 'child') {
+      return [
+        { tree_id: treeId, type: 'parent', person_a: anchor.id, person_b: otherId },
+        ...[...coParentIds].map((pid) => ({
+          tree_id: treeId,
+          type: 'parent',
+          person_a: pid,
+          person_b: otherId,
+        })),
+      ];
+    }
     const rel =
-      kind === 'child'
-        ? { type: 'parent', person_a: anchor.id, person_b: otherId }
-        : kind === 'parent'
-          ? { type: 'parent', person_a: otherId, person_b: anchor.id }
-          : {
-              type: kind === 'spouse' ? 'marriage' : 'partner',
-              person_a: anchor.id,
-              person_b: otherId,
-            };
+      kind === 'parent'
+        ? { type: 'parent', person_a: otherId, person_b: anchor.id }
+        : {
+            type: kind === 'spouse' ? 'marriage' : 'partner',
+            person_a: anchor.id,
+            person_b: otherId,
+          };
     return [{ tree_id: treeId, ...rel }];
   };
 
@@ -437,6 +748,20 @@ function AddRelativeForm({
       alert('That relationship already exists.');
       return;
     }
+    if (!existingId) {
+      const en = nameEn.trim().toLowerCase();
+      const zh = nameZh.trim();
+      const dupe = [...people, ...hiddenPeople].find(
+        (x) => (en && x.name_en.trim().toLowerCase() === en) || (zh && x.name_zh.trim() === zh)
+      );
+      if (
+        dupe &&
+        !confirm(
+          `${pickerName(dupe)} is already in this tree. Add a second person with the same name anyway?\n\nIf this is the same person, cancel and pick them from the "existing person" list instead.`
+        )
+      )
+        return;
+    }
     setBusy(true);
     const newPersonRow = existingId
       ? null
@@ -460,14 +785,14 @@ function AddRelativeForm({
         },
       ];
     }
-    const ok = await ops.addRelative(
+    const { ok, newPersonId } = await ops.addRelative(
       newPersonRow,
       relRowsFor,
       existingId || undefined,
       helperRows
     );
     setBusy(false);
-    if (ok) onDone();
+    if (ok) onDone(newPersonId);
   };
 
   return (
@@ -494,20 +819,40 @@ function AddRelativeForm({
             .filter((x) => x.id !== anchor.id)
             .map((x) => (
               <option key={x.id} value={x.id}>
-                {displayName(x)}
+                {pickerName(x)}
               </option>
             ))}
           {hiddenPeople.length > 0 && (
             <optgroup label="In tree, outside your view — link instead of re-adding">
               {hiddenPeople.map((x) => (
                 <option key={x.id} value={x.id}>
-                  {displayName(x)}
+                  {pickerName(x)}
                 </option>
               ))}
             </optgroup>
           )}
         </select>
       </div>
+      {kind === 'child' && spouseLinks.length > 0 && (
+        <div className="space-y-1 text-xs text-stone-600">
+          {spouseLinks.map((s) => {
+            const sp = people.find((x) => x.id === s.id) ?? hiddenPeople.find((x) => x.id === s.id);
+            if (!sp) return null;
+            return (
+              <label key={s.id} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={coParentIds.has(s.id)}
+                  onChange={() => toggleCoParent(s.id)}
+                  className="h-3.5 w-3.5 accent-stone-900"
+                />
+                Also add {displayName(sp)}
+                {s.ended ? ' (former spouse)' : ''} as a parent
+              </label>
+            );
+          })}
+        </div>
+      )}
       {needsPlaceholderParent && (
         <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
           {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
@@ -561,6 +906,7 @@ export function PersonForm({
   treeId,
   person,
   photoUrl,
+  others,
   ops,
   onDone,
   onCancel,
@@ -570,6 +916,8 @@ export function PersonForm({
   person: Person | null; // null = create standalone
   /** signed URL of the person's current photo, if any */
   photoUrl?: string | null;
+  /** existing people, for a same-name warning when creating (create mode only) */
+  others?: Person[];
   ops: TreeOps;
   onDone: (personId: string | null) => void;
   onCancel: () => void;
@@ -641,6 +989,20 @@ export function PersonForm({
   };
 
   const save = async () => {
+    if (!person && others) {
+      const en = f.name_en.trim().toLowerCase();
+      const zh = f.name_zh.trim();
+      const dupe = others.find(
+        (x) => (en && x.name_en.trim().toLowerCase() === en) || (zh && x.name_zh.trim() === zh)
+      );
+      if (
+        dupe &&
+        !confirm(
+          `${displayName(dupe)} is already in this tree. Add a second person with the same name anyway?`
+        )
+      )
+        return;
+    }
     setBusy(true);
     let photo_path = person?.photo_path ?? null;
     if (pendingPhoto) {

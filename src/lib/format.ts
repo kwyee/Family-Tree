@@ -36,6 +36,13 @@ export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
+/** Localized full date for panels ("Jan 1, 1982"); falls back to the raw string. */
+export function formatFullDate(d: string): string {
+  const date = new Date(`${d}T00:00:00`);
+  if (isNaN(date.getTime())) return d;
+  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
+}
+
 export function formatDates(birth: string | null, death: string | null): string {
   if (!birth && !death) return '';
   const y = (d: string | null) => (d ? d.slice(0, 4) : '');

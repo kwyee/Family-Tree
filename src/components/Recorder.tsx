@@ -20,6 +20,8 @@ export function Recorder({
 }) {
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
+  // A finished recording is held here for preview until the user saves or discards it.
+  const [pending, setPending] = useState<{ blob: Blob; ext: string; url: string } | null>(null);
   const mediaRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
 
@@ -64,7 +66,11 @@ export function Recorder({
       rec.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
         const blob = new Blob(chunksRef.current, { type: mime });
-        save(blob, mime.includes('webm') ? 'webm' : 'm4a');
+        setPending({
+          blob,
+          ext: mime.includes('webm') ? 'webm' : 'm4a',
+          url: URL.createObjectURL(blob),
+        });
       };
       rec.start();
       mediaRef.current = rec;
@@ -80,6 +86,46 @@ export function Recorder({
     e.target.value = '';
   };
 
+  const discardPending = () => {
+    if (pending) URL.revokeObjectURL(pending.url);
+    setPending(null);
+  };
+  const savePending = async () => {
+    if (!pending) return;
+    const { blob, ext, url } = pending;
+    setPending(null);
+    await save(blob, ext);
+    URL.revokeObjectURL(url);
+  };
+
+  if (pending) {
+    return (
+      <span className="inline-flex items-center gap-1">
+        <button
+          onClick={() => new Audio(pending.url).play()}
+          title="Preview the recording"
+          className="rounded-full bg-stone-200 px-2 py-1 text-xs text-stone-700 hover:bg-stone-300"
+        >
+          ▶ Preview
+        </button>
+        <button
+          onClick={savePending}
+          disabled={busy}
+          className="rounded-full bg-stone-900 px-2 py-1 text-xs font-medium text-white disabled:opacity-40"
+        >
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+        <button
+          onClick={discardPending}
+          title="Discard the recording"
+          className="rounded-full bg-stone-200 px-2 py-1 text-xs text-stone-700 hover:bg-stone-300"
+        >
+          ✕
+        </button>
+      </span>
+    );
+  }
+
   return (
     <span className="inline-flex items-center gap-1">
       <button
@@ -94,7 +140,10 @@ export function Recorder({
       >
         {recording ? '■ Stop' : busy ? 'Saving…' : '● Rec'}
       </button>
-      <label className="cursor-pointer rounded-full bg-stone-200 hover:bg-stone-300 px-2 py-1 text-xs text-stone-700">
+      <label
+        title={`Upload an audio file for ${label}`}
+        className="cursor-pointer rounded-full bg-stone-200 hover:bg-stone-300 px-2 py-1 text-xs text-stone-700"
+      >
         ↑
         <input type="file" accept="audio/*" className="hidden" onChange={onFile} />
       </label>

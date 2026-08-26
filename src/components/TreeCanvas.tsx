@@ -14,17 +14,31 @@ import { PersonNode, type PersonFlowNode } from './PersonNode';
 
 const nodeTypes = { person: PersonNode };
 
+export interface Focus {
+  id: string;
+  nonce: number;
+  /**
+   * 'center' pans+zooms the node to the middle (search picks, initial "me").
+   * 'ensure' only pans (keeping zoom) when the node is off-screen or hidden
+   * behind the detail panel — so browsing clicks don't yank the viewport.
+   */
+  mode?: 'center' | 'ensure';
+}
+
 export function TreeCanvas({
   nodes,
   edges,
   focus,
+  onReady,
   onSelectPerson,
   onSelectRelationship,
   onClearSelection,
 }: {
   nodes: PersonFlowNode[];
   edges: Edge[];
-  focus: { id: string; nonce: number } | null;
+  focus: Focus | null;
+  /** fires once the canvas is initialized (after the initial fitView) */
+  onReady?: () => void;
   onSelectPerson: (id: string) => void;
   onSelectRelationship: (id: string) => void;
   onClearSelection: () => void;
@@ -40,7 +54,9 @@ export function TreeCanvas({
       onNodeClick={onNodeClick}
       onEdgeClick={onEdgeClick}
       onPaneClick={onClearSelection}
+      onInit={() => onReady?.()}
       fitView
+      fitViewOptions={{ padding: 0.15 }}
       minZoom={0.1}
       maxZoom={2}
       nodesDraggable={false}
@@ -56,20 +72,31 @@ export function TreeCanvas({
   );
 }
 
-function FocusHandler({
-  focus,
-  nodes,
-}: {
-  focus: { id: string; nonce: number } | null;
-  nodes: PersonFlowNode[];
-}) {
-  const { setCenter } = useReactFlow();
+function FocusHandler({ focus, nodes }: { focus: Focus | null; nodes: PersonFlowNode[] }) {
+  const { setCenter, getZoom, flowToScreenPosition } = useReactFlow();
   useEffect(() => {
     if (!focus) return;
     const node = nodes.find((n) => n.id === focus.id);
-    if (node) {
-      setCenter(node.position.x + 95, node.position.y + 48, { zoom: 1, duration: 500 });
+    if (!node) return;
+    const cx = node.position.x + 95;
+    const cy = node.position.y + 48;
+    if (focus.mode === 'ensure') {
+      // Skip the pan when the node is already comfortably visible and not
+      // covered by the header or the detail panel (right on desktop, bottom
+      // sheet on mobile).
+      const { x, y } = flowToScreenPosition({ x: cx, y: cy });
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      const desktop = w >= 640;
+      const safeLeft = 40;
+      const safeRight = desktop ? w - 420 : w - 40;
+      const safeTop = 130;
+      const safeBottom = desktop ? h - 40 : h * 0.5;
+      if (x >= safeLeft && x <= safeRight && y >= safeTop && y <= safeBottom) return;
+      setCenter(cx, cy, { zoom: Math.max(getZoom(), 0.6), duration: 400 });
+      return;
     }
+    setCenter(cx, cy, { zoom: 1, duration: 500 });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.id, focus?.nonce]);
   return null;

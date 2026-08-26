@@ -106,6 +106,46 @@ function disambiguateByAge(
   return filtered.length ? filtered : terms;
 }
 
+/** A computed honorific plus the pre-override term key (for storage/lookups). */
+export type DisplayHonorific = Honorific & { origKey: string };
+
+/**
+ * Given at least one hanzi form, derive the other script plus pinyin and jyutping.
+ * Used by the per-tree override editor to auto-fill the remaining forms.
+ */
+export function fillHonorificForms(input: { traditional?: string; simplified?: string }): {
+  traditional: string;
+  simplified: string;
+  pinyin: string;
+  jyutping: string;
+} {
+  const traditional =
+    input.traditional?.trim() || (input.simplified ? toTraditional(input.simplified.trim()) : '');
+  const simplified =
+    input.simplified?.trim() || (input.traditional ? toSimplified(input.traditional.trim()) : '');
+  return {
+    traditional,
+    simplified,
+    pinyin: simplified ? pinyin(simplified) : '',
+    jyutping: traditional ? ToJyutping.getJyutpingText(traditional) : '',
+  };
+}
+
+/** Replace a computed honorific with a tree's override, keeping the original key. */
+export function applyHonorificOverride(
+  h: Honorific,
+  o: { traditional: string; simplified: string; pinyin: string; jyutping: string } | undefined,
+  cantonese: boolean
+): DisplayHonorific {
+  if (!o) return { ...h, origKey: h.simplified };
+  return {
+    simplified: o.simplified || h.simplified,
+    traditional: o.traditional || h.traditional,
+    pinyin: (cantonese ? o.jyutping : o.pinyin) || h.pinyin,
+    origKey: h.simplified,
+  };
+}
+
 export function toHonorific(simplified: string, cantonese = false): Honorific {
   const traditional = toTraditional(simplified);
   return {
@@ -113,6 +153,32 @@ export function toHonorific(simplified: string, cantonese = false): Honorific {
     traditional,
     pinyin: cantonese ? ToJyutping.getJyutpingText(traditional) : pinyin(simplified),
   };
+}
+
+/** Run relationship.js over each chain and union the resulting terms. */
+function chainsToTerms(
+  chains: string[],
+  meGender: 'male' | 'female' | null,
+  cantonese: boolean
+): string[] {
+  const sex = meGender === 'female' ? 0 : 1;
+  const seen = new Set<string>();
+  const terms: string[] = [];
+  for (const chain of chains) {
+    let result: string[] = [];
+    try {
+      result = relationship({ text: chain, sex, mode: cantonese ? 'guangdong' : 'default' }) ?? [];
+    } catch {
+      // ignore malformed chains
+    }
+    for (const t of result) {
+      if (t !== '自己' && !seen.has(t)) {
+        seen.add(t);
+        terms.push(t);
+      }
+    }
+  }
+  return terms;
 }
 
 /** Compute the Chinese honorific(s) "me" uses to address `target`. Pass `precomputedPath` (from findPathsFrom) to skip path-finding. `cantonese` switches to Cantonese (广东话) terms with jyutping. */
@@ -130,26 +196,31 @@ export function computeHonorifics(
 
   const path = precomputedPath ?? findPath(g, meId, targetId);
   if (!path) return [];
+
+  // Step-parent: relationship.js labels 爸爸的妻子 as plain 妈妈, which is wrong
+  // when she isn't actually my parent. Detect "reached only as my parent's spouse"
+  // and use 继母/继父 instead (deeper generations just drop the false blood term).
+  const last = path[path.length - 1];
+  if (last?.type === 'spouse' && path.length >= 2 && path[path.length - 2].type === 'parent') {
+    const prevId = path.length >= 3 ? path[path.length - 3].to : meId;
+    const isRealParent = (g.parents.get(prevId) ?? []).includes(targetId);
+    if (!isRealParent && path.length === 2) {
+      const t = target.gender === 'female' ? '继母' : target.gender === 'male' ? '继父' : null;
+      return t ? [toHonorific(t, cantonese)] : [];
+    }
+    if (!isRealParent) {
+      const chains = pathToChains(g, meId, path);
+      const filtered = chainsToTerms(chains, me.gender, cantonese).filter(
+        (x) => !['妈妈', '爸爸', '母亲', '父亲'].includes(x)
+      );
+      return filtered.slice(0, 3).map((t) => toHonorific(t, cantonese));
+    }
+  }
+
   const chains = pathToChains(g, meId, path);
   if (!chains.length) return [];
 
-  const sex = me.gender === 'female' ? 0 : 1;
-  const seen = new Set<string>();
-  let terms: string[] = [];
-  for (const chain of chains) {
-    let result: string[] = [];
-    try {
-      result = relationship({ text: chain, sex, mode: cantonese ? 'guangdong' : 'default' }) ?? [];
-    } catch {
-      // ignore malformed chains
-    }
-    for (const t of result) {
-      if (t !== '自己' && !seen.has(t)) {
-        seen.add(t);
-        terms.push(t);
-      }
-    }
-  }
+  let terms = chainsToTerms(chains, me.gender, cantonese);
   if (!terms.length) return [];
 
   const ups = path.filter((s) => s.type === 'parent').length;

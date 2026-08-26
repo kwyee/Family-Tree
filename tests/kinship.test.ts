@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildGraph } from '../src/lib/kinship/graph';
-import { computeHonorifics } from '../src/lib/kinship/honorific';
+import { computeHonorifics, fillHonorificForms } from '../src/lib/kinship/honorific';
 import { englishKinship } from '../src/lib/kinship/english';
 import type { Person, Relationship } from '../src/lib/types';
 
@@ -71,6 +71,8 @@ const people: Person[] = [
   person('gmM', 'female', '1936-01-01'),
   person('ggfP', 'male', '1905-01-01'),
   person('wifeMom', 'female', '1965-01-01'),
+  person('dadWife2', 'female', '1970-01-01'), // dad's second wife — NOT my mother
+  person('auntPhusbDad', 'male', '1935-01-01'), // aunt's husband's father
 ];
 
 const rels: Relationship[] = [
@@ -105,6 +107,8 @@ const rels: Relationship[] = [
   rel('parent', 'auntM', 'cousinM'),
   rel('parent', 'ggfP', 'gfP'),
   rel('parent', 'wifeMom', 'wife'),
+  rel('marriage', 'dad', 'dadWife2'),
+  rel('parent', 'auntPhusbDad', 'auntPhusb'),
 ];
 
 const g = buildGraph(people, rels);
@@ -151,6 +155,21 @@ describe('Chinese honorifics from "me"', () => {
 
   it('in-laws through spouse', () => {
     expect(zh('wifeMom')).toContain('岳母');
+  });
+
+  it("a parent's spouse who is not my parent is 继母/继父, never 妈妈", () => {
+    expect(zh('dadWife2')).toEqual(['继母']);
+    expect(zh('mom')).toContain('妈妈'); // the real mother is unaffected
+  });
+
+  it('override form auto-fill derives script + romanizations from one hanzi form', () => {
+    const fromTrad = fillHonorificForms({ traditional: '阿公' });
+    expect(fromTrad.simplified).toBe('阿公');
+    expect(fromTrad.pinyin.replace(/\s/g, '')).toBe('āgōng');
+    expect(fromTrad.jyutping).toBe('aa3 gung1');
+    const fromSimp = fillHonorificForms({ simplified: '外婆' });
+    expect(fromSimp.traditional).toBe('外婆');
+    expect(fromSimp.jyutping).toBe('ngoi6 po4');
   });
 
   it('Cantonese mode uses 广东话 terms with jyutping', () => {
@@ -222,5 +241,10 @@ describe('English kinship phrasing', () => {
   it('own spouse is "your wife/husband", not "wife\'s you"', () => {
     expect(en('wife')).toBe('your wife');
     expect(englishKinship(g, 'wife', 'me')).toBe('your husband');
+  });
+
+  it('multi-hop affinal chains compose', () => {
+    expect(en('dadWife2')).toBe("father's wife");
+    expect(en('auntPhusbDad')).toBe("aunt's husband's father");
   });
 });

@@ -35,7 +35,6 @@ export function englishKinship(
   if (!path || !path.length) return null;
 
   const first = path[0];
-  const last = path[path.length - 1];
 
   // My own spouse: "your husband/wife" (not "husband's you")
   if (path.length === 1 && first.type === 'spouse') {
@@ -44,27 +43,35 @@ export function englishKinship(
     return ended ? `your ex-${base}` : `your ${base}`;
   }
 
-  // Relative's spouse: "<blood term>'s husband/wife"
-  if (last.type === 'spouse' && path.length >= 2) {
-    const viaId = pathEndBefore(path, meId);
-    const via = bloodTerm(g, meId, viaId, g.people.get(viaId)?.gender ?? null);
-    if (via) return `${via}'s ${byGender(target.gender, 'husband', 'wife', 'spouse')}`;
-  }
-
-  // Spouse's relative: "husband's/wife's <blood term>"
-  if (first.type === 'spouse') {
-    const spouse = g.people.get(first.to);
-    const rest = bloodTerm(g, first.to, targetId, target.gender);
-    if (rest && spouse) {
-      return `${byGender(spouse.gender, 'husband', 'wife', 'spouse')}'s ${rest}`;
+  // General affinal phrasing: split the path at spouse hops and name each
+  // blood run relative to the segment start, e.g. aunt + husband + father
+  // → "aunt's husband's father". Covers "uncle's wife", "wife's mother",
+  // "father's wife" and deeper chains alike.
+  const parts: string[] = [];
+  let cur = meId;
+  let i = 0;
+  while (i < path.length) {
+    let j = i;
+    while (j < path.length && path[j].type !== 'spouse') j++;
+    if (j > i) {
+      const endId = path[j - 1].to;
+      const term = bloodTerm(g, cur, endId, g.people.get(endId)?.gender ?? null);
+      if (!term) return null;
+      parts.push(term);
+      cur = endId;
     }
+    if (j < path.length) {
+      const spouse = g.people.get(path[j].to);
+      parts.push(byGender(spouse?.gender ?? null, 'husband', 'wife', 'spouse'));
+      cur = path[j].to;
+      j++;
+    }
+    i = j;
   }
-
-  return null;
-}
-
-function pathEndBefore(path: Step[], startId: string): string {
-  return path.length >= 2 ? path[path.length - 2].to : startId;
+  // Beyond three segments the phrase stops being useful ("aunt's husband's
+  // father's brother" territory) — show nothing instead.
+  if (parts.length === 0 || parts.length > 3) return null;
+  return parts.join("'s ");
 }
 
 /** Blood-only English term (null when not blood-related within reach). */

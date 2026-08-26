@@ -46,7 +46,8 @@ export function RelationshipPanel({
       // the child's birth, which lives on the child's record.
       start_date: parental ? null : f.start_date || null,
       ended: f.ended,
-      end_date: f.end_date || null,
+      // An end date only makes sense on an ended relationship.
+      end_date: f.ended ? f.end_date || null : null,
       desc_short: f.desc_short.slice(0, 140),
       desc_md: f.desc_md,
     });
@@ -65,6 +66,20 @@ export function RelationshipPanel({
       onChanged();
       onClose();
     }
+  };
+
+  // A parent link entered backwards can be flipped instead of delete + re-add.
+  const swapDirection = async () => {
+    if (await ops.updateRelationship(r, { person_a: r.person_b, person_b: r.person_a })) {
+      onDirtyChange?.(false);
+      onChanged();
+      onClose();
+    }
+  };
+
+  const cancel = () => {
+    onDirtyChange?.(false);
+    onClose();
   };
 
   const input = 'w-full rounded-lg border border-stone-300 px-2 py-1.5 text-sm';
@@ -104,6 +119,18 @@ export function RelationshipPanel({
             {isParental && (
               <p className="mt-0.5 text-[10px] text-stone-400">
                 {a ? displayName(a) : '?'} is the parent
+                {canEdit && (
+                  <>
+                    {' · '}
+                    <button
+                      onClick={swapDirection}
+                      className="underline hover:text-stone-600"
+                      title={`Entered backwards? Make ${b ? displayName(b) : '?'} the parent instead`}
+                    >
+                      swap
+                    </button>
+                  </>
+                )}
               </p>
             )}
           </div>
@@ -187,6 +214,12 @@ export function RelationshipPanel({
               className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
             >
               {busy ? 'Saving…' : 'Save'}
+            </button>
+            <button
+              onClick={cancel}
+              className="rounded-full bg-stone-200 px-3 py-1.5 text-xs font-medium hover:bg-stone-300"
+            >
+              Cancel
             </button>
             <button
               onClick={remove}
