@@ -9,6 +9,12 @@ const COMPONENT_GAP = 160;
 export interface LayoutResult {
   positions: Map<string, { x: number; y: number }>;
   hidden: Set<string>;
+  /**
+   * For each person with an active fold (either direction): everyone that
+   * person's folds hide, whether or not another fold hides them too. The size
+   * is the card's "+N" count; membership tells search which folds to open.
+   */
+  hiddenBy: Map<string, Set<string>>;
 }
 
 interface Unit {
@@ -18,24 +24,23 @@ interface Unit {
   order: number;
 }
 
-/**
- * Layered family-tree layout: spouses grouped into units, generations stacked
- * vertically, units ordered by barycenter sweeps, children pulled under parents.
- * `collapsed` hides all descendants of those people (and the descendants' spouses).
- */
-export function computeLayout(
-  people: Person[],
-  relationships: Relationship[],
-  collapsed: Set<string>
-): LayoutResult {
-  const ids = people.map((p) => p.id);
-  const idSet = new Set(ids);
+export interface FamilyGraph {
+  readonly parentsOf: ReadonlyMap<string, readonly string[]>;
+  readonly childrenOf: ReadonlyMap<string, readonly string[]>;
+  readonly spousesOf: ReadonlyMap<string, readonly string[]>;
+}
+
+export function buildFamilyGraph(
+  people: readonly Person[],
+  relationships: readonly Relationship[]
+): FamilyGraph {
+  const idSet = new Set(people.map((p) => p.id));
   const parentsOf = new Map<string, string[]>();
   const childrenOf = new Map<string, string[]>();
   const spousesOf = new Map<string, string[]>();
-  const push = (m: Map<string, string[]>, k: string, v: string) =>
+  const push = (m: Map<string, string[]>, k: string, v: string): void => {
     m.set(k, [...(m.get(k) ?? []), v]);
-
+  };
   for (const r of relationships) {
     if (!idSet.has(r.person_a) || !idSet.has(r.person_b)) continue;
     if (r.type === 'parent' || r.type === 'adoptive_parent') {
@@ -46,20 +51,163 @@ export function computeLayout(
       push(spousesOf, r.person_b, r.person_a);
     }
   }
+  return { parentsOf, childrenOf, spousesOf };
+}
 
-  // Hide descendants of collapsed nodes (+ their spouses).
-  const hidden = new Set<string>();
-  for (const root of collapsed) {
-    const stack = [...(childrenOf.get(root) ?? [])];
-    while (stack.length) {
-      const n = stack.pop()!;
-      if (hidden.has(n)) continue;
-      hidden.add(n);
-      for (const s of spousesOf.get(n) ?? []) hidden.add(s);
-      stack.push(...(childrenOf.get(n) ?? []));
+const neighbours = (g: FamilyGraph, id: string): string[] => [
+  ...(g.parentsOf.get(id) ?? []),
+  ...(g.childrenOf.get(id) ?? []),
+  ...(g.spousesOf.get(id) ?? []),
+];
+
+/** Strict descendants of `roots`, plus every descendant's spouses. */
+function descendantsWithSpouses(g: FamilyGraph, roots: Iterable<string>): Set<string> {
+  const out = new Set<string>();
+  const seen = new Set<string>();
+  const stack = [...roots].flatMap((r) => g.childrenOf.get(r) ?? []);
+  while (stack.length) {
+    const n = stack.pop()!;
+    if (seen.has(n)) continue;
+    seen.add(n);
+    out.add(n);
+    for (const s of g.spousesOf.get(n) ?? []) out.add(s);
+    stack.push(...(g.childrenOf.get(n) ?? []));
+  }
+  return out;
+}
+
+/** Descendants (and their spouses) hidden when `id` is collapsed downward. */
+export function foldDownSet(g: FamilyGraph, id: string): Set<string> {
+  const out = descendantsWithSpouses(g, [id]);
+  out.delete(id);
+  return out;
+}
+
+/**
+ * Who folding `p` upward hides: p's ancestors, everyone descended from them
+ * (siblings, nieces, aunts, cousins) and all their spouses — but never p,
+ * p's spouses, or p's own descendants and their spouses.
+ *
+ * Two refinements keep the rest of the tree intact:
+ * - Linked elsewhere: someone stays visible if a spouse or parent of theirs is
+ *   outside the folded family (e.g. p's sister married to p's husband's
+ *   brother stays, with their children). It never runs upward, so her
+ *   parents still fold.
+ * - Stranded: if the fold splits the tree into pieces, the piece holding p
+ *   and the piece holding `viewer` (whoever is looking) stay; other pieces,
+ *   like an aunt's in-laws, fold too. With no viewer in view, the largest
+ *   piece stands in for the rest of the tree.
+ */
+export function foldUpSet(g: FamilyGraph, p: string, viewer?: string | null): Set<string> {
+  const ancestors = new Set<string>();
+  const up = [...(g.parentsOf.get(p) ?? [])];
+  while (up.length) {
+    const n = up.pop()!;
+    if (ancestors.has(n)) continue;
+    ancestors.add(n);
+    up.push(...(g.parentsOf.get(n) ?? []));
+  }
+  if (ancestors.size === 0) return new Set();
+
+  const keep = new Set([p, ...(g.spousesOf.get(p) ?? []), ...descendantsWithSpouses(g, [p])]);
+  const folded = new Set<string>();
+  for (const a of ancestors) {
+    folded.add(a);
+    for (const s of g.spousesOf.get(a) ?? []) folded.add(s);
+  }
+  for (const d of descendantsWithSpouses(g, ancestors)) folded.add(d);
+  for (const k of keep) folded.delete(k);
+
+  // Linked elsewhere: release anyone with a spouse or parent outside the fold.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const n of folded) {
+      const links = [...(g.spousesOf.get(n) ?? []), ...(g.parentsOf.get(n) ?? [])];
+      if (links.some((m) => !folded.has(m))) {
+        folded.delete(n);
+        changed = true;
+      }
     }
   }
+
+  // Stranded: split what's left of p's component into pieces and keep only
+  // p's piece and the viewer's (or, with no viewer there, the largest other).
+  const reach = (start: string, blocked: ReadonlySet<string>): Set<string> => {
+    const seen = new Set([start]);
+    const queue = [start];
+    while (queue.length) {
+      const n = queue.pop()!;
+      for (const m of neighbours(g, n)) {
+        if (seen.has(m) || blocked.has(m)) continue;
+        seen.add(m);
+        queue.push(m);
+      }
+    }
+    return seen;
+  };
+  const pieces: Set<string>[] = [];
+  const placed = new Set<string>();
+  for (const n of reach(p, new Set())) {
+    if (folded.has(n) || placed.has(n)) continue;
+    const piece = reach(n, folded);
+    piece.forEach((m) => placed.add(m));
+    pieces.push(piece);
+  }
+  const largest = pieces.reduce<Set<string> | undefined>(
+    (best, piece) => (!best || piece.size > best.size ? piece : best),
+    undefined
+  );
+  const anchor = (viewer && pieces.find((piece) => piece.has(viewer))) || largest;
+  for (const piece of pieces) {
+    if (piece.has(p) || piece === anchor) continue;
+    piece.forEach((n) => folded.add(n));
+  }
+  return folded;
+}
+
+/**
+ * Layered family-tree layout: spouses grouped into units, generations stacked
+ * vertically, units ordered by barycenter sweeps, children pulled under parents.
+ * `collapsed` hides all descendants of those people (and the descendants' spouses);
+ * `foldedUp` hides their family of origin (see foldUpSet).
+ */
+export function computeLayout(
+  people: Person[],
+  relationships: Relationship[],
+  collapsed: ReadonlySet<string>,
+  foldedUp: ReadonlySet<string> = new Set(),
+  /** whose view this is; anchors which side of a split fold stays (see foldUpSet) */
+  viewer: string | null = null
+): LayoutResult {
+  const ids = people.map((p) => p.id);
+  const graph = buildFamilyGraph(people, relationships);
+  const { parentsOf, childrenOf, spousesOf } = graph;
+
+  const hiddenBy = new Map<string, Set<string>>();
+  const addHidden = (owner: string, set: ReadonlySet<string>): void => {
+    const cur = hiddenBy.get(owner) ?? new Set<string>();
+    set.forEach((n) => cur.add(n));
+    hiddenBy.set(owner, cur);
+  };
+
+  // Downward: hide descendants (+ spouses). A collapsed person stays visible
+  // even inside another downward collapse, so its Expand control is reachable.
+  const hidden = new Set<string>();
+  for (const root of collapsed) {
+    const set = foldDownSet(graph, root);
+    addHidden(root, set);
+    set.forEach((n) => hidden.add(n));
+  }
   collapsed.forEach((c) => hidden.delete(c));
+
+  // Upward: hide family of origin. No exemption for fold owners here — a
+  // folded sister inside her sibling's fold would otherwise float on her own.
+  for (const p of foldedUp) {
+    const set = foldUpSet(graph, p, viewer);
+    addHidden(p, set);
+    set.forEach((n) => hidden.add(n));
+  }
 
   const visible = ids.filter((id) => !hidden.has(id));
   const visSet = new Set(visible);
@@ -214,5 +362,5 @@ export function computeLayout(
     componentOffset += maxX - minX + COMPONENT_GAP;
   }
 
-  return { positions, hidden };
+  return { positions, hidden, hiddenBy };
 }
