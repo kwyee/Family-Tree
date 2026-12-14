@@ -5,6 +5,7 @@ import type { Person } from '@/lib/types';
 import type { HonorificDisplay } from '@/lib/format';
 import { capitalize, formatDates } from '@/lib/format';
 import { AudioButton } from './AudioButton';
+import { isDeceased } from '@/lib/partialDate';
 
 export type PersonNodeData = {
   person: Person;
@@ -18,6 +19,8 @@ export type PersonNodeData = {
   voiceGender: 'male' | 'female' | null;
   cantonese: boolean;
   onToggleCollapse: (id: string) => void;
+  /** 前夫 / 前妻 / 前任 when all this person's marriages ended in divorce */
+  exBadge: string | null;
 };
 
 export type PersonFlowNode = Node<PersonNodeData, 'person'>;
@@ -25,7 +28,9 @@ export type PersonFlowNode = Node<PersonNodeData, 'person'>;
 function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
   const zoom = useStore((s) => s.transform[2]);
   const { person: p, honorific: h, english, isMe } = data;
-  const deceased = !!p.death_date;
+  const deceased = isDeceased(p);
+  // Memorial ring (echoes 黑框 photos): dark in light mode, light in dark mode.
+  const memorialRing = 'ring-[3px] ring-stone-800';
 
   const handles = (
     <>
@@ -49,7 +54,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <img
             src={data.photoUrl}
             alt={initial}
-            className={`h-16 w-16 rounded-full object-cover ${deceased ? 'opacity-60 grayscale' : ''} ${
+            className={`h-16 w-16 rounded-full object-cover ${deceased ? `opacity-60 grayscale ${memorialRing}` : ''} ${
               isMe ? 'ring-4 ring-amber-400' : ''
             } ${selected ? 'ring-4 ring-amber-300' : ''}`}
           />
@@ -65,7 +70,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <div
             className={`flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold ${
               isMe ? 'bg-amber-400 text-white' : deceased ? 'bg-stone-300 text-stone-600' : 'bg-stone-700 text-white'
-            } ${selected ? 'ring-4 ring-amber-300' : ''}`}
+            } ${deceased ? memorialRing : ''} ${selected ? 'ring-4 ring-amber-300' : ''}`}
           >
             {initial}
           </div>
@@ -90,14 +95,27 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           placeholder
         </span>
       )}
+      {data.exBadge && !p.placeholder && (
+        <span className="absolute -top-2 left-3 rounded-full border border-stone-300 bg-stone-100 px-1.5 text-[10px] leading-4 text-stone-600">
+          {data.exBadge}
+        </span>
+      )}
+      {deceased && (
+        <span
+          className="absolute -top-2 right-3 rounded-full bg-stone-600 px-1.5 text-[10px] leading-4 text-white"
+          title="Deceased"
+        >
+          已故
+        </span>
+      )}
       <div className="flex items-start justify-between gap-1">
         {data.photoUrl && !compact && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={data.photoUrl}
             alt=""
-            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ring-1 ring-stone-200 ${
-              deceased ? 'opacity-70 grayscale' : ''
+            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ${
+              deceased ? `opacity-70 grayscale ${memorialRing}` : 'ring-1 ring-stone-200'
             }`}
           />
         )}
@@ -138,7 +156,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
       </div>
       {!compact && (
         <div className="absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px] text-stone-400">
-          <span>{formatDates(p.birth_date, p.death_date)}</span>
+          <span>{formatDates(p)}</span>
           {data.hasChildren && (
             <button
               onClick={(e) => {

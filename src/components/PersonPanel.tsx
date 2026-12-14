@@ -9,6 +9,8 @@ import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorif
 import { formatHonorific, formatFullDate } from '@/lib/format';
 import { mergePeople } from '@/lib/merge';
 import { normalizeFacebookUrl, facebookLabel } from '@/lib/social';
+import { formatPartialDate, toPartialDateFields, toStoredPartialDate } from '@/lib/partialDate';
+import { PartialDateInput } from './PartialDateInput';
 import { AudioButton } from './AudioButton';
 import { Recorder } from './Recorder';
 
@@ -241,7 +243,9 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           <>
             <dt className="text-stone-400">Born</dt>
             <dd>
-              {formatFullDate(p.birth_date)}
+              {p.birth_date_estimated
+                ? `~${p.birth_date.slice(0, 4)} (estimated)`
+                : formatFullDate(p.birth_date)}
               {p.birth_place && ` · ${p.birth_place}`}
             </dd>
           </>
@@ -250,7 +254,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           <>
             <dt className="text-stone-400">Died</dt>
             <dd>
-              {formatFullDate(p.death_date)}
+              {formatPartialDate(p.death_date, p.death_date_precision)}
               {p.death_place && ` · ${p.death_place}`}
             </dd>
           </>
@@ -957,8 +961,9 @@ export function PersonForm({
     email: person?.email ?? '',
     facebook_url: person?.facebook_url ?? '',
     birth_date: person?.birth_date ?? '',
+    birth_date_estimated: person?.birth_date_estimated ?? false,
     birth_place: person?.birth_place ?? '',
-    death_date: person?.death_date ?? '',
+    death: toPartialDateFields(person?.death_date ?? null, person?.death_date_precision ?? 'day'),
     death_place: person?.death_place ?? '',
     bio_short: person?.bio_short ?? '',
     bio_md: person?.bio_md ?? '',
@@ -1013,9 +1018,10 @@ export function PersonForm({
   };
 
   const facebookUrl = normalizeFacebookUrl(f.facebook_url);
+  const death = toStoredPartialDate(f.death);
 
   const save = async () => {
-    if (facebookUrl === null) return;
+    if (facebookUrl === null || death === 'invalid') return;
     if (!person && others) {
       const en = f.name_en.trim().toLowerCase();
       const zh = f.name_zh.trim();
@@ -1059,8 +1065,10 @@ export function PersonForm({
       email: f.email.trim(),
       facebook_url: facebookUrl,
       birth_date: f.birth_date || null,
+      birth_date_estimated: !!f.birth_date && f.birth_date_estimated,
       birth_place: f.birth_place.trim(),
-      death_date: f.death_date || null,
+      death_date: death?.date ?? null,
+      death_date_precision: death?.precision ?? 'day',
       death_place: f.death_place.trim(),
       bio_short: f.bio_short.slice(0, 140),
       bio_md: f.bio_md,
@@ -1183,6 +1191,17 @@ export function PersonForm({
         <div>
           <span className={label}>Birth date</span>
           <input type="date" className={input} value={f.birth_date} onChange={set('birth_date')} />
+          <label className="mt-1 flex items-center gap-1.5 text-[11px] text-stone-500">
+            <input
+              type="checkbox"
+              checked={f.birth_date_estimated}
+              onChange={(e) => {
+                setF({ ...f, birth_date_estimated: e.target.checked });
+                onDirtyChange?.(true);
+              }}
+            />
+            Estimated (shown as ~year)
+          </label>
         </div>
         <div>
           <span className={label}>Birth place</span>
@@ -1197,11 +1216,18 @@ export function PersonForm({
             placeholder="e.g. chef, restaurant owner"
           />
         </div>
-        <div>
-          <span className={label}>Death date</span>
-          <input type="date" className={input} value={f.death_date} onChange={set('death_date')} />
+        <div className="col-span-2">
+          <span className={label}>Death date (year, month and day optional)</span>
+          <PartialDateInput
+            value={f.death}
+            invalid={death === 'invalid'}
+            onChange={(v) => {
+              setF({ ...f, death: v });
+              onDirtyChange?.(true);
+            }}
+          />
         </div>
-        <div>
+        <div className="col-span-2">
           <span className={label}>Death place</span>
           <input className={input} value={f.death_place} onChange={set('death_place')} />
         </div>
@@ -1251,7 +1277,7 @@ export function PersonForm({
       <div className="flex gap-2">
         <button
           onClick={save}
-          disabled={busy || facebookUrl === null}
+          disabled={busy || facebookUrl === null || death === 'invalid'}
           className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
         >
           {busy ? 'Saving…' : 'Save'}

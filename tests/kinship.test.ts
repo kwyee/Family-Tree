@@ -23,6 +23,8 @@ function person(id: string, gender: 'male' | 'female', birth: string | null): Pe
     birth_date: birth,
     birth_place: '',
     death_date: null,
+    death_date_precision: 'day',
+    birth_date_estimated: false,
     death_place: '',
     bio_md: '',
     bio_short: '',
