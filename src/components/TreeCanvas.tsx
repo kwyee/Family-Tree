@@ -11,8 +11,10 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { PersonNode, type PersonFlowNode } from './PersonNode';
+import { CoupleEdge, UnionChildEdge } from './TreeEdges';
 
 const nodeTypes = { person: PersonNode };
+const edgeTypes = { couple: CoupleEdge, unionChild: UnionChildEdge };
 
 export interface Focus {
   id: string;
@@ -51,6 +53,7 @@ export function TreeCanvas({
       nodes={nodes}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodeClick={onNodeClick}
       onEdgeClick={onEdgeClick}
       onPaneClick={onClearSelection}
