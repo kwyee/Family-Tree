@@ -71,6 +71,22 @@ begin
     ('20000000-0000-0000-0000-00000000001d', v_tree, '00000000-0000-0000-0000-00000000000f', '00000000-0000-0000-0000-000000000010', 'parent', false, null, null)
   on conflict (id) do nothing;
 
+  -- Remarried widower: 爺爺's first wife died young (only the year is known, birth is a
+  -- guess); he then married 奶奶. Exercises the middle-seat layout and "widowed" label.
+  insert into people (id, tree_id, name_zh, name_en, gender, birth_date, birth_date_estimated, birth_place, death_date, death_date_precision, bio_short) values
+    ('00000000-0000-0000-0000-000000000015', v_tree, '張玉蘭', 'Yuk-Lan Cheung', 'female', '1931-01-01', true,  'Taishan', '1953-01-01', 'year', '爺爺''s first wife.'),
+    ('00000000-0000-0000-0000-000000000016', v_tree, '陳志光', 'Chi-Kwong Chen', 'male',   '1951-08-08', false, 'Taishan', null,         'day',  'Dad''s half-brother.')
+  on conflict (id) do nothing;
+
+  insert into relationships (id, tree_id, person_a, person_b, type, ended, start_date, end_date) values
+    ('20000000-0000-0000-0000-00000000001e', v_tree, '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000015', 'marriage', false, '1950-01-01', null),
+    ('20000000-0000-0000-0000-00000000001f', v_tree, '00000000-0000-0000-0000-000000000011', '00000000-0000-0000-0000-000000000016', 'parent', false, null, null),
+    ('20000000-0000-0000-0000-000000000020', v_tree, '00000000-0000-0000-0000-000000000015', '00000000-0000-0000-0000-000000000016', 'parent', false, null, null)
+  on conflict (id) do nothing;
+  -- 爺爺 and 奶奶 married after his first wife's death.
+  update relationships set start_date = '1954-01-01'
+    where id = '20000000-0000-0000-0000-00000000000f' and start_date is null;
+
   -- Point the owner's "me" at 陳偉明
   update tree_members set me_person_id = '00000000-0000-0000-0000-000000000001'
     where tree_id = v_tree and user_id = v_owner;

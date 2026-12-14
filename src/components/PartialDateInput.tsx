@@ -23,7 +23,7 @@ export function PartialDateInput({
     <div>
       <div className="flex gap-1">
         <input
-          className={`${box} w-[4.5rem] min-w-0`}
+          className={`${box} w-20`}
           inputMode="numeric"
           maxLength={4}
           placeholder="Year"
@@ -36,7 +36,7 @@ export function PartialDateInput({
           }}
         />
         <select
-          className={`${box} min-w-0 flex-1`}
+          className={`${box} w-24`}
           aria-label="Death month"
           value={value.month}
           disabled={!value.year}
@@ -52,7 +52,7 @@ export function PartialDateInput({
           ))}
         </select>
         <select
-          className={`${box} min-w-0 w-16`}
+          className={`${box} w-20`}
           aria-label="Death day"
           value={value.day}
           disabled={!value.month}

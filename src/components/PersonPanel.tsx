@@ -1212,8 +1212,8 @@ export function PersonForm({
             placeholder="e.g. chef, restaurant owner"
           />
         </div>
-        <div>
-          <span className={label}>Death date</span>
+        <div className="col-span-2">
+          <span className={label}>Death date (year, month and day optional)</span>
           <PartialDateInput
             value={f.death}
             invalid={death === 'invalid'}
@@ -1223,7 +1223,7 @@ export function PersonForm({
             }}
           />
         </div>
-        <div>
+        <div className="col-span-2">
           <span className={label}>Death place</span>
           <input className={input} value={f.death_place} onChange={set('death_place')} />
         </div>

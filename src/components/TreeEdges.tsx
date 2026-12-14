@@ -58,6 +58,7 @@ function UnionChildEdgeInner({ id, data, targetX, targetY, selected }: EdgeProps
     targetX,
     targetY,
     targetPosition: Position.Top,
+    centerY: data.busY,
   });
   return (
     <BaseEdge

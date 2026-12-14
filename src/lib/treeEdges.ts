@@ -24,8 +24,12 @@ export type CoupleEdgeData = {
 export type UnionChildEdgeData = {
   unionX: number;
   unionY: number;
+  /** height of the horizontal run; staggered so two marriages' runs never share one */
+  busY: number;
   adoptive: boolean;
 };
+
+const BUS_STEP = 22;
 
 const isCouple = (r: Relationship): boolean => r.type === 'marriage' || r.type === 'partner';
 const year = (d: string | null): string => (d ? d.slice(0, 4) : '');
@@ -170,6 +174,7 @@ export function buildEdges(
     if (!pos.has(r.person_a) || !pos.has(r.person_b)) continue;
     parentRels.set(r.person_b, [...(parentRels.get(r.person_b) ?? []), r]);
   }
+  const unionKids = new Map<string, { union: { x: number; y: number }; kids: [Relationship, string][] }>();
   for (const [child, prs] of parentRels) {
     const [r1, r2] = prs;
     const union =
@@ -177,12 +182,9 @@ export function buildEdges(
         ? unionByPair.get(pk(r1.person_a, r2.person_a))
         : undefined;
     if (union && r1) {
-      const data: UnionChildEdgeData = {
-        unionX: union.x,
-        unionY: union.y,
-        adoptive: r1.type === 'adoptive_parent',
-      };
-      out.push({ id: r1.id, source: r1.person_a, target: child, targetHandle: 't', type: 'unionChild', data });
+      const entry = unionKids.get(union.rel.id) ?? { union, kids: [] };
+      entry.kids.push([r1, child]);
+      unionKids.set(union.rel.id, entry);
       continue;
     }
     for (const r of prs) {
@@ -199,6 +201,46 @@ export function buildEdges(
           strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
         },
       });
+    }
+  }
+  out.push(...unionChildEdges([...unionKids.values()], pos));
+  return out;
+}
+
+/**
+ * One line per child from the union point. Each union's horizontal run gets its own
+ * height (greedy interval tracks per row) so children of a first and a second marriage
+ * never share a run and read as one family.
+ */
+function unionChildEdges(
+  groups: { union: { x: number; y: number }; kids: [Relationship, string][] }[],
+  pos: LayoutResult['positions']
+): Edge[] {
+  const spans = groups.map((g) => {
+    const xs = [g.union.x, ...g.kids.map(([, c]) => (pos.get(c)?.x ?? 0) + NODE_W / 2)];
+    return { g, lo: Math.min(...xs), hi: Math.max(...xs) };
+  });
+  const rows = new Map<number, typeof spans>();
+  for (const s of spans) rows.set(s.g.union.y, [...(rows.get(s.g.union.y) ?? []), s]);
+
+  const out: Edge[] = [];
+  for (const row of rows.values()) {
+    row.sort((a, b) => a.lo - b.lo);
+    const trackEnds: number[] = [];
+    for (const { g, lo, hi } of row) {
+      let track = trackEnds.findIndex((end) => end < lo - 8);
+      if (track === -1) track = trackEnds.length;
+      trackEnds[track] = hi;
+      for (const [r, child] of g.kids) {
+        const childTop = pos.get(child)?.y ?? g.union.y;
+        const data: UnionChildEdgeData = {
+          unionX: g.union.x,
+          unionY: g.union.y,
+          busY: (g.union.y + childTop) / 2 - track * BUS_STEP,
+          adoptive: r.type === 'adoptive_parent',
+        };
+        out.push({ id: r.id, source: r.person_a, target: child, targetHandle: 't', type: 'unionChild', data });
+      }
     }
   }
   return out;
