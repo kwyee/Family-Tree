@@ -1,6 +1,7 @@
 import Papa from 'papaparse';
 import type { Person, Relationship } from './types';
 import { normalizeFacebookUrl } from './social';
+import { isDatePrecision, parsePartialDate } from './partialDate';
 
 const PEOPLE_COLUMNS = [
   'id',
@@ -13,8 +14,10 @@ const PEOPLE_COLUMNS = [
   'email',
   'facebook',
   'birth_date',
+  'birth_date_estimated',
   'birth_place',
   'death_date',
+  'death_date_precision',
   'death_place',
   'bio_short',
   'bio_md',
@@ -48,8 +51,10 @@ export function peopleToCsv(people: Person[]): string {
       p.email,
       p.facebook_url,
       p.birth_date ?? '',
+      p.birth_date_estimated ? 'true' : '',
       p.birth_place,
       p.death_date ?? '',
+      p.death_date_precision,
       p.death_place,
       p.bio_short,
       p.bio_md,
@@ -90,27 +95,39 @@ export function parsePeopleCsv(csv: string, treeId: string): ParsedImport['peopl
     header: true,
     skipEmptyLines: true,
   });
-  return data.map((row) => ({
-    id: UUID_RE.test(row.id ?? '') ? row.id : crypto.randomUUID(),
-    tree_id: treeId,
-    name_en: row.name_en ?? '',
-    name_zh: row.name_zh ?? '',
-    gender: row.gender === 'male' || row.gender === 'female' ? row.gender : null,
-    nicknames: (row.nicknames ?? '').split(';').map((s) => s.trim()).filter(Boolean),
-    occupations: (row.occupations ?? '').split(';').map((s) => s.trim()).filter(Boolean),
-    phone: row.phone ?? '',
-    email: row.email ?? '',
-    // invalid links are dropped rather than failing the whole import on the DB check
-    facebook_url: normalizeFacebookUrl(row.facebook ?? '') ?? '',
-    birth_date: nul(row.birth_date ?? ''),
-    birth_place: row.birth_place ?? '',
-    death_date: nul(row.death_date ?? ''),
-    death_place: row.death_place ?? '',
-    bio_short: (row.bio_short ?? '').slice(0, 140),
-    bio_md: row.bio_md ?? '',
-    photo_path: nul(row.photo_path ?? ''),
-    placeholder: (row.placeholder ?? '').toLowerCase() === 'true',
-  }));
+  return data.map((row) => {
+    // '1990' / '1990-05' set the precision themselves; an explicit column can coarsen
+    // a full date. Unparseable text passes through so the DB rejects it, as before.
+    const precisionCol = (row.death_date_precision ?? '').trim();
+    const death = parsePartialDate(
+      row.death_date ?? '',
+      isDatePrecision(precisionCol) ? precisionCol : undefined
+    );
+    return {
+      id: UUID_RE.test(row.id ?? '') ? row.id : crypto.randomUUID(),
+      tree_id: treeId,
+      name_en: row.name_en ?? '',
+      name_zh: row.name_zh ?? '',
+      gender: row.gender === 'male' || row.gender === 'female' ? row.gender : null,
+      nicknames: (row.nicknames ?? '').split(';').map((s) => s.trim()).filter(Boolean),
+      occupations: (row.occupations ?? '').split(';').map((s) => s.trim()).filter(Boolean),
+      phone: row.phone ?? '',
+      email: row.email ?? '',
+      // invalid links are dropped rather than failing the whole import on the DB check
+      facebook_url: normalizeFacebookUrl(row.facebook ?? '') ?? '',
+      birth_date: nul(row.birth_date ?? ''),
+      birth_date_estimated:
+        !!nul(row.birth_date ?? '') && (row.birth_date_estimated ?? '').toLowerCase() === 'true',
+      birth_place: row.birth_place ?? '',
+      death_date: death === 'invalid' ? nul(row.death_date ?? '') : (death?.date ?? null),
+      death_date_precision: death === 'invalid' || !death ? 'day' : death.precision,
+      death_place: row.death_place ?? '',
+      bio_short: (row.bio_short ?? '').slice(0, 140),
+      bio_md: row.bio_md ?? '',
+      photo_path: nul(row.photo_path ?? ''),
+      placeholder: (row.placeholder ?? '').toLowerCase() === 'true',
+    };
+  });
 }
 
 export function parseRelationshipsCsv(

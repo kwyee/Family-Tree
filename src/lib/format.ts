@@ -1,5 +1,6 @@
 import type { Honorific } from './kinship/honorific';
-import type { Profile } from './types';
+import type { Person, Profile } from './types';
+import { birthYearLabel } from './partialDate';
 
 export interface HonorificDisplay {
   /** Chinese line, e.g. "外婆" or "外婆 · 外婆" when both scripts differ */
@@ -43,8 +44,11 @@ export function formatFullDate(d: string): string {
   return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
 }
 
-export function formatDates(birth: string | null, death: string | null): string {
-  if (!birth && !death) return '';
-  const y = (d: string | null) => (d ? d.slice(0, 4) : '');
-  return death ? `${y(birth) || '?'} – ${y(death)}` : y(birth);
+/** Card lifespan: "1920 – 1990", "~1920 – 1990" (estimated birth), "? – 1990", "1985". */
+export function formatDates(
+  p: Pick<Person, 'birth_date' | 'birth_date_estimated' | 'death_date'>
+): string {
+  const born = birthYearLabel(p.birth_date, p.birth_date_estimated);
+  if (!p.death_date) return born;
+  return `${born || '?'} – ${p.death_date.slice(0, 4)}`;
 }

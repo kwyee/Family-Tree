@@ -138,7 +138,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
       </div>
       {!compact && (
         <div className="absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px] text-stone-400">
-          <span>{formatDates(p.birth_date, p.death_date)}</span>
+          <span>{formatDates(p)}</span>
           {data.hasChildren && (
             <button
               onClick={(e) => {
