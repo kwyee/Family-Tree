@@ -16,6 +16,7 @@ const person = (id: string, birth: string): Person => ({
   created_by: null,
   phone: '',
   email: '',
+  facebook_url: '',
   birth_date: birth,
   birth_place: '',
   death_date: null,

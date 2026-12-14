@@ -14,6 +14,7 @@ const person = (id: string): Person => ({
   occupations: [],
   phone: '',
   email: '',
+  facebook_url: '',
   birth_date: null,
   birth_place: '',
   death_date: null,

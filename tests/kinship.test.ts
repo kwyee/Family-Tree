@@ -19,6 +19,7 @@ function person(id: string, gender: 'male' | 'female', birth: string | null): Pe
     created_by: null,
     phone: '',
     email: '',
+    facebook_url: '',
     birth_date: birth,
     birth_place: '',
     death_date: null,

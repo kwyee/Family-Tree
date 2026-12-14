@@ -17,6 +17,8 @@ export interface Person {
   occupations: string[];
   phone: string;
   email: string;
+  /** canonical https://www.facebook.com/... profile link (src/lib/social.ts), '' = none */
+  facebook_url: string;
   birth_date: string | null;
   birth_place: string;
   death_date: string | null;
