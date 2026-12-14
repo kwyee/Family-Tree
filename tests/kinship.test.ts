@@ -181,15 +181,15 @@ describe('Chinese honorifics from "me"', () => {
     expect(zhHK('gmM')[0]).toBe('阿婆');
     expect(zhHK('uncleM')[0]).toBe('舅父');
     const h = computeHonorifics(g, 'me', 'gfP', undefined, true)[0];
-    expect(h.pinyin).toBe('aa3 je4'); // jyutping, not pinyin
+    expect(h?.pinyin).toBe('aa3 je4'); // jyutping, not pinyin
   });
 
   it('traditional + pinyin renderings', () => {
     const h = computeHonorifics(g, 'me', 'gfM')[0];
-    expect(h.traditional).toBe('外公');
-    expect(h.pinyin.replace(/\s/g, '')).toBe('wàigōng');
+    expect(h?.traditional).toBe('外公');
+    expect(h?.pinyin.replace(/\s/g, '')).toBe('wàigōng');
     const h2 = computeHonorifics(g, 'me', 'cousinP')[0];
-    expect(h2.traditional).toBe('堂哥');
+    expect(h2?.traditional).toBe('堂哥');
   });
 });
 

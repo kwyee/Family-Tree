@@ -35,6 +35,7 @@ export function pathToChains(g: KinGraph, meId: string, path: Step[]): string[] 
   let prevId = meId;
   for (let i = 0; i < path.length; i++) {
     const step = path[i];
+    if (!step) break;
     const next = path[i + 1];
     // p --parent--> A --child--> B (B != p): B is p's sibling.
     if (step.type === 'parent' && next?.type === 'child' && next.to !== prevId) {
@@ -97,6 +98,7 @@ function disambiguateByAge(
       for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) diff.push(i);
       if (diff.length !== 1) continue;
       const i = diff[0];
+      if (i === undefined) continue;
       for (const [older, younger] of OLDER_YOUNGER_PAIRS) {
         if (a[i] === older && b[i] === younger) drop.add(targetOlder ? b : a);
       }
@@ -201,8 +203,8 @@ export function computeHonorifics(
   // when she isn't actually my parent. Detect "reached only as my parent's spouse"
   // and use 继母/继父 instead (deeper generations just drop the false blood term).
   const last = path[path.length - 1];
-  if (last?.type === 'spouse' && path.length >= 2 && path[path.length - 2].type === 'parent') {
-    const prevId = path.length >= 3 ? path[path.length - 3].to : meId;
+  if (last?.type === 'spouse' && path.at(-2)?.type === 'parent') {
+    const prevId = path.at(-3)?.to ?? meId;
     const isRealParent = (g.parents.get(prevId) ?? []).includes(targetId);
     if (!isRealParent && path.length === 2) {
       const t = target.gender === 'female' ? '继母' : target.gender === 'male' ? '继父' : null;

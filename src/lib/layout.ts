@@ -12,7 +12,7 @@ export interface LayoutResult {
 }
 
 interface Unit {
-  members: string[]; // spouses laid out side by side
+  members: [string, ...string[]]; // spouses laid out side by side (never empty)
   gen: number;
   x: number; // left edge
   order: number;
@@ -103,7 +103,7 @@ export function computeLayout(
 
   for (const id of visible) {
     if (unitOf.has(id)) continue;
-    const members = [id];
+    const members: Unit['members'] = [id];
     for (const s of spousesOf.get(id) ?? []) {
       if (visSet.has(s) && !unitOf.has(s) && gen.get(s) === gen.get(id)) members.push(s);
     }
@@ -182,8 +182,11 @@ export function computeLayout(
         }
         row.sort((a, b) => a.x - b.x);
         for (let i = 1; i < row.length; i++) {
-          const minX = row[i - 1].x + unitWidth(row[i - 1]) + UNIT_GAP;
-          if (row[i].x < minX) row[i].x = minX;
+          const prev = row[i - 1];
+          const cur = row[i];
+          if (!prev || !cur) continue;
+          const minX = prev.x + unitWidth(prev) + UNIT_GAP;
+          if (cur.x < minX) cur.x = minX;
         }
       }
     }
@@ -197,7 +200,7 @@ export function computeLayout(
         maxX = Math.max(maxX, u.x + unitWidth(u));
       }
     }
-    const minGen = genKeys[0];
+    const minGen = genKeys[0] ?? 0;
     for (const k of genKeys) {
       for (const u of gens.get(k)!) {
         u.members.forEach((m, i) => {

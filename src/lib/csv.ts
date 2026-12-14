@@ -125,15 +125,16 @@ export function parseRelationshipsCsv(
       errors.push(`Row ${i + 2}: unknown type "${row.type}"`);
       return;
     }
-    if (!validPersonIds.has(row.person_a) || !validPersonIds.has(row.person_b)) {
+    const { person_a, person_b } = row;
+    if (!person_a || !person_b || !validPersonIds.has(person_a) || !validPersonIds.has(person_b)) {
       errors.push(`Row ${i + 2}: person_a/person_b not found in people.csv`);
       return;
     }
     rows.push({
       id: UUID_RE.test(row.id ?? '') ? row.id : crypto.randomUUID(),
       tree_id: treeId,
-      person_a: row.person_a,
-      person_b: row.person_b,
+      person_a,
+      person_b,
       type,
       start_date: nul(row.start_date ?? ''),
       ended: (row.ended ?? '').toLowerCase() === 'true',

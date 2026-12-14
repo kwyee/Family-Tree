@@ -434,6 +434,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       ? people.find((p) => p.id === perspectiveId)
       : null;
 
+  const lastUndo = undoStack.at(-1);
+  const lastRedo = redoStack.at(-1);
+
   return (
     <div className="h-dvh w-full overflow-hidden">
       {/* Header */}
@@ -474,7 +477,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             <button
               onClick={undo}
               disabled={!undoStack.length}
-              title={undoStack.length ? `Undo ${undoStack[undoStack.length - 1].label} (⌘Z)` : 'Nothing to undo'}
+              title={lastUndo ? `Undo ${lastUndo.label} (⌘Z)` : 'Nothing to undo'}
               className="rounded-full px-2 py-0.5 text-sm text-stone-600 hover:bg-stone-100 disabled:opacity-30"
             >
               ↶
@@ -482,7 +485,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             <button
               onClick={redo}
               disabled={!redoStack.length}
-              title={redoStack.length ? `Redo ${redoStack[redoStack.length - 1].label} (⇧⌘Z)` : 'Nothing to redo'}
+              title={lastRedo ? `Redo ${lastRedo.label} (⇧⌘Z)` : 'Nothing to redo'}
               className="rounded-full px-2 py-0.5 text-sm text-stone-600 hover:bg-stone-100 disabled:opacity-30"
             >
               ↷

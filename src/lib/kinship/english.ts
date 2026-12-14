@@ -32,9 +32,8 @@ export function englishKinship(
 
   // Not pure blood — analyze the path for spouse hops.
   const path = precomputedPath ?? findPath(g, meId, targetId);
-  if (!path || !path.length) return null;
-
-  const first = path[0];
+  const first = path?.[0];
+  if (!path || !first) return null;
 
   // My own spouse: "your husband/wife" (not "husband's you")
   if (path.length === 1 && first.type === 'spouse') {
@@ -52,18 +51,19 @@ export function englishKinship(
   let i = 0;
   while (i < path.length) {
     let j = i;
-    while (j < path.length && path[j].type !== 'spouse') j++;
-    if (j > i) {
-      const endId = path[j - 1].to;
+    while (j < path.length && path[j]?.type !== 'spouse') j++;
+    const endId = j > i ? path[j - 1]?.to : undefined;
+    if (endId) {
       const term = bloodTerm(g, cur, endId, g.people.get(endId)?.gender ?? null);
       if (!term) return null;
       parts.push(term);
       cur = endId;
     }
-    if (j < path.length) {
-      const spouse = g.people.get(path[j].to);
+    const hop = path[j];
+    if (hop) {
+      const spouse = g.people.get(hop.to);
       parts.push(byGender(spouse?.gender ?? null, 'husband', 'wife', 'spouse'));
-      cur = path[j].to;
+      cur = hop.to;
       j++;
     }
     i = j;

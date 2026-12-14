@@ -89,9 +89,8 @@ describe('computeLayout', () => {
     for (const { x, y } of positions.values()) rows.set(y, [...(rows.get(y) ?? []), x]);
     for (const xs of rows.values()) {
       xs.sort((a, b) => a - b);
-      for (let i = 1; i < xs.length; i++) {
-        expect(xs[i] - xs[i - 1]).toBeGreaterThanOrEqual(NODE_W);
-      }
+      // NaN (a missing neighbour) fails the comparison rather than passing silently.
+      xs.slice(1).forEach((x, i) => expect(x - (xs[i] ?? NaN)).toBeGreaterThanOrEqual(NODE_W));
     }
   });
 
