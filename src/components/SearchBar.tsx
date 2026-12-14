@@ -10,11 +10,14 @@ export function SearchBar({
   index,
   people,
   honorifics,
+  hiddenIds,
   onPick,
 }: {
   index: SearchEntry[];
   people: Person[];
   honorifics: Map<string, Honorific[]>;
+  /** people inside a folded card; picking one unfolds it */
+  hiddenIds: ReadonlySet<string>;
   onPick: (personId: string) => void;
 }) {
   const [q, setQ] = useState('');
@@ -38,17 +41,28 @@ export function SearchBar({
             const p = byId.get(id);
             if (!p) return null;
             const h = honorifics.get(id)?.[0];
+            const hidden = hiddenIds.has(id);
             return (
               <li key={id}>
                 <button
-                  className="flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-stone-50"
+                  className={`flex w-full items-center justify-between px-3 py-2 text-left text-sm hover:bg-stone-50 ${
+                    hidden ? 'opacity-80' : ''
+                  }`}
+                  title={hidden ? 'In a folded card — selecting unfolds it' : undefined}
                   onClick={() => {
                     onPick(id);
                     setQ('');
                   }}
                 >
                   <span className="truncate">{displayName(p)}{p.name_zh && p.name_en ? ` ${p.name_zh}` : ''}</span>
-                  {h && <span className="ml-2 shrink-0 text-rose-600">{h.traditional}</span>}
+                  <span className="ml-2 flex shrink-0 items-center gap-2">
+                    {hidden && (
+                      <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] text-stone-500">
+                        hidden
+                      </span>
+                    )}
+                    {h && <span className="text-rose-600">{h.traditional}</span>}
+                  </span>
                 </button>
               </li>
             );

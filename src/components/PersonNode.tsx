@@ -11,8 +11,11 @@ export type PersonNodeData = {
   honorific: HonorificDisplay | null;
   english: string | null;
   isMe: boolean;
-  hasChildren: boolean;
+  /** collapsing would hide someone (has parents or children) */
+  canCollapse: boolean;
   isCollapsed: boolean;
+  /** people this card's fold hides; drives the "+N" bubble */
+  hiddenCount: number;
   recordingPath: string | null; // latest recording for the honorific term
   photoUrl: string | null;
   voiceGender: 'male' | 'female' | null;
@@ -75,6 +78,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
   }
 
   const compact = zoom < 0.6;
+  const folded = data.isCollapsed && data.hiddenCount > 0;
 
   return (
     <div
@@ -85,6 +89,29 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
       }`}
     >
       {handles}
+      {folded && (
+        <>
+          {/* Faded deck: the folded relatives tucked behind this card. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 -z-10 translate-x-2 -translate-y-2 rounded-xl border border-stone-300 bg-white opacity-40"
+          />
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0 -z-10 translate-x-1 -translate-y-1 rounded-xl border border-stone-300 bg-white opacity-70"
+          />
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onToggleCollapse(p.id);
+            }}
+            className="absolute -top-3 left-1/2 z-10 -translate-x-1/2 rounded-full bg-stone-900 px-2 py-0.5 text-[11px] font-medium leading-tight text-white shadow-sm hover:bg-stone-700"
+            title={`Show ${data.hiddenCount} hidden ${data.hiddenCount === 1 ? 'relative' : 'relatives'}`}
+          >
+            +{data.hiddenCount}
+          </button>
+        </>
+      )}
       {p.placeholder && (
         <span className="absolute -top-2 left-3 rounded-full border border-dashed border-stone-400 bg-white px-1.5 text-[9px] uppercase tracking-wide text-stone-400">
           placeholder
@@ -139,14 +166,18 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
       {!compact && (
         <div className="absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px] text-stone-400">
           <span>{formatDates(p.birth_date, p.death_date)}</span>
-          {data.hasChildren && (
+          {data.canCollapse && (
             <button
               onClick={(e) => {
                 e.stopPropagation();
                 data.onToggleCollapse(p.id);
               }}
               className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-600 hover:bg-stone-200"
-              title={data.isCollapsed ? 'Expand descendants' : 'Collapse descendants'}
+              title={
+                data.isCollapsed
+                  ? 'Show hidden family'
+                  : 'Hide parents, siblings and descendants'
+              }
             >
               {data.isCollapsed ? '▸ Expand' : '▾ Collapse'}
             </button>
