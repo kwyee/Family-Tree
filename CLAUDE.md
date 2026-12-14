@@ -17,11 +17,9 @@ Cloud is NOT set up yet. When ready:
 2. Configure Google OAuth provider in Supabase (user supplies the Google Cloud client id/secret)
 3. `vercel env add` NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (and optional ANTHROPIC_API_KEY), then `vercel --prod`
 
-Vercel project `family-tree` is already linked to team sequoiacap. Need access? Post in #epd-feedback on Slack.
 
 ## Security
-- Vercel on org account (sequoiacap), never personal
-- Supabase on org (bnrtyruwlocutxmpbynq) when created; RLS on all tables (see supabase/migrations/)
+- RLS on all tables (see supabase/migrations/)
 - .env files gitignored, no secrets in source code; local .env.local holds only Supabase's public local-dev defaults
 - No service-role key in client code; storage bucket `recordings` is private, access via RLS + signed URLs
 - Deployment Protection: app has its own auth (Supabase); verify Vercel SSO state at first deploy
@@ -47,3 +45,4 @@ Vercel project `family-tree` is already linked to team sequoiacap. Need access? 
   blood via up-then-down closure + terminal spouses/co-parents + own in-law side) plus
   people they created (`people.created_by`); claimed people can't be deleted; "view as"
   is a local lens in TreeView, never a DB write
+- Supabase project lives here: https://supabase.com/dashboard/project/ayfxbfwdiaxlbodignzg
