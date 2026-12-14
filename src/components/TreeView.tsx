@@ -244,15 +244,17 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   // First frame: center on "you" so the tree opens with your own honorific
   // context instead of a zoomed-out (or clipped) whole-tree fit.
   const didInitialFocus = useRef(false);
-  const meIdRef = useRef<string | null>(null);
-  meIdRef.current = myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null;
+  const initialFocusId = useMemo(
+    () => (myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null),
+    [myMeId, visiblePeople]
+  );
   // After the canvas initializes (its fitView has applied), glide in to "you".
   const onCanvasReady = useCallback(() => {
     if (didInitialFocus.current) return;
     didInitialFocus.current = true;
-    const id = meIdRef.current;
+    const id = initialFocusId;
     if (id) setTimeout(() => setFocus({ id, nonce: 1, mode: 'center' }), 250);
-  }, []);
+  }, [initialFocusId]);
 
   const searchIndex = useMemo(
     () => buildSearchIndex(visiblePeople, honorifics, english),
