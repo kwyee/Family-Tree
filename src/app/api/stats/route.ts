@@ -32,14 +32,23 @@ export async function GET(request: Request): Promise<NextResponse> {
 
   const results = await Promise.all(
     TABLES.map(async (table) => {
-      const { count, error } = await admin.from(table).select('*', { count: 'exact', head: true });
-      return { table, count, error };
+      const { count, error, status } = await admin
+        .from(table)
+        .select('*', { count: 'exact', head: true });
+      return { table, count, error, status };
     })
   );
 
   const failed = results.filter((r) => r.error);
   if (failed.length > 0) {
-    console.error('stats: count failed', failed.map((r) => `${r.table}: ${r.error?.message}`));
+    // HEAD requests carry no response body, so message is often empty: log status and code too.
+    console.error(
+      'stats: count failed',
+      failed.map(
+        (r) =>
+          `${r.table}: HTTP ${r.status} code=${r.error?.code ?? '-'} ${r.error?.message ?? ''}`.trim()
+      )
+    );
     return NextResponse.json({ error: 'Database query failed' }, { status: 502, headers: noStore });
   }
 
