@@ -670,7 +670,8 @@ function AddRelativeForm({
   const [busy, setBusy] = useState(false);
 
   // Anchor's spouses/partners — offered as co-parents when adding a child, so
-  // both parents get linked in one step (current spouses pre-checked).
+  // both parents get linked in one step. A sole current spouse/partner is
+  // pre-checked; with several (current or former) none are, so the user picks.
   const spouseLinks = relationships
     .filter(
       (r) =>
@@ -682,7 +683,8 @@ function AddRelativeForm({
       ended: r.ended,
     }));
   const [coParentIds, setCoParentIds] = useState<Set<string>>(
-    () => new Set(spouseLinks.filter((s) => !s.ended).map((s) => s.id))
+    () =>
+      new Set(spouseLinks.length === 1 ? spouseLinks.filter((s) => !s.ended).map((s) => s.id) : [])
   );
   const toggleCoParent = (id: string) =>
     setCoParentIds((prev) => {
@@ -816,11 +818,11 @@ function AddRelativeForm({
 
   return (
     <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
-      <div className="flex items-center gap-2">
+      <div className="space-y-2">
         <select
           value={kind}
           onChange={(e) => setKind(e.target.value as RelKind)}
-          className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+          className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
         >
           <option value="child">Child of {displayName(anchor)}</option>
           <option value="parent">Parent of {displayName(anchor)}</option>
@@ -831,7 +833,7 @@ function AddRelativeForm({
         <select
           value={existingId}
           onChange={(e) => setExistingId(e.target.value)}
-          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+          className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
         >
           <option value="">➕ New person…</option>
           {people
@@ -852,61 +854,63 @@ function AddRelativeForm({
           )}
         </select>
       </div>
-      {kind === 'child' && spouseLinks.length > 0 && (
-        <div className="space-y-1 text-xs text-stone-600">
-          {spouseLinks.map((s) => {
-            const sp = people.find((x) => x.id === s.id) ?? hiddenPeople.find((x) => x.id === s.id);
-            if (!sp) return null;
-            return (
-              <label key={s.id} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={coParentIds.has(s.id)}
-                  onChange={() => toggleCoParent(s.id)}
-                  className="h-3.5 w-3.5 accent-stone-900"
-                />
-                Also add {displayName(sp)}
-                {s.ended ? ' (former spouse)' : ''} as a parent
-              </label>
-            );
-          })}
-        </div>
-      )}
-      {needsPlaceholderParent && (
-        <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
-          {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
-          … and …”) will be added to link the siblings. Edit it later to fill in the real
-          parent.
-        </p>
-      )}
-      {!existingId && (
-        <div className="flex gap-2">
-          <input
-            placeholder="中文名"
-            value={nameZh}
-            onChange={(e) => setNameZh(e.target.value)}
-            className="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
-          />
-          <input
-            placeholder="English name"
-            value={nameEn}
-            onChange={(e) => setNameEn(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
-          />
-          <select
-            value={gender}
-            onChange={(e) => {
-              setGender(e.target.value as Gender | '');
-              setGenderTouched(true);
-            }}
-            className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
-          >
-            <option value="">Gender?</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-          </select>
-        </div>
-      )}
+      <div className="space-y-2 pl-3 empty:hidden">
+        {kind === 'child' && spouseLinks.length > 0 && (
+          <div className="space-y-1 text-xs text-stone-600">
+            {spouseLinks.map((s) => {
+              const sp = people.find((x) => x.id === s.id) ?? hiddenPeople.find((x) => x.id === s.id);
+              if (!sp) return null;
+              return (
+                <label key={s.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={coParentIds.has(s.id)}
+                    onChange={() => toggleCoParent(s.id)}
+                    className="h-3.5 w-3.5 accent-stone-900"
+                  />
+                  Also add {displayName(sp)}
+                  {s.ended ? ' (former spouse)' : ''} as a parent
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {needsPlaceholderParent && (
+          <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
+            {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
+            … and …”) will be added to link the siblings. Edit it later to fill in the real
+            parent.
+          </p>
+        )}
+        {!existingId && (
+          <div className="flex gap-2">
+            <input
+              placeholder="中文名"
+              value={nameZh}
+              onChange={(e) => setNameZh(e.target.value)}
+              className="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
+            />
+            <input
+              placeholder="English name"
+              value={nameEn}
+              onChange={(e) => setNameEn(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
+            />
+            <select
+              value={gender}
+              onChange={(e) => {
+                setGender(e.target.value as Gender | '');
+                setGenderTouched(true);
+              }}
+              className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+            >
+              <option value="">Gender?</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </div>
+        )}
+      </div>
       <button
         onClick={save}
         disabled={busy}
