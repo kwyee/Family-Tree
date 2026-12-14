@@ -19,6 +19,8 @@ export type PersonNodeData = {
   voiceGender: 'male' | 'female' | null;
   cantonese: boolean;
   onToggleCollapse: (id: string) => void;
+  /** 前夫 / 前妻 / 前任 when all this person's marriages ended in divorce */
+  exBadge: string | null;
 };
 
 export type PersonFlowNode = Node<PersonNodeData, 'person'>;
@@ -91,6 +93,11 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
       {p.placeholder && (
         <span className="absolute -top-2 left-3 rounded-full border border-dashed border-stone-400 bg-white px-1.5 text-[9px] uppercase tracking-wide text-stone-400">
           placeholder
+        </span>
+      )}
+      {data.exBadge && !p.placeholder && (
+        <span className="absolute -top-2 left-3 rounded-full border border-stone-300 bg-stone-100 px-1.5 text-[10px] leading-4 text-stone-600">
+          {data.exBadge}
         </span>
       )}
       {deceased && (

@@ -22,6 +22,7 @@ import {
 } from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
 import { computeLayout } from '@/lib/layout';
+import { buildEdges, exBadges } from '@/lib/treeEdges';
 import { buildSearchIndex } from '@/lib/search';
 import { formatHonorific } from '@/lib/format';
 import { TreeCanvas, type Focus } from './TreeCanvas';
@@ -273,6 +274,8 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     });
   }, []);
 
+  const exBadgeOf = useMemo(() => exBadges(visiblePeople, visibleRels), [visiblePeople, visibleRels]);
+
   const nodes: PersonFlowNode[] = useMemo(() => {
     const hasChildren = new Set(
       visibleRels
@@ -299,52 +302,17 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             voiceGender,
             cantonese: profile.use_cantonese,
             onToggleCollapse: toggleCollapse,
+            exBadge: exBadgeOf.get(p.id) ?? null,
           },
           selected: selection?.kind === 'person' && selection.id === p.id,
         };
       });
-  }, [visiblePeople, visibleRels, layout, honorifics, english, profile, perspectiveId, collapsed, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender]);
+  }, [visiblePeople, visibleRels, layout, honorifics, english, profile, perspectiveId, collapsed, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
 
-  const edges: Edge[] = useMemo(() => {
-    const out: Edge[] = [];
-    for (const r of visibleRels) {
-      const pa = layout.positions.get(r.person_a);
-      const pb = layout.positions.get(r.person_b);
-      if (!pa || !pb) continue;
-      if (r.type === 'parent' || r.type === 'adoptive_parent') {
-        out.push({
-          id: r.id,
-          source: r.person_a,
-          target: r.person_b,
-          sourceHandle: 'b',
-          targetHandle: 't',
-          type: 'smoothstep',
-          style: {
-            stroke: 'var(--tree-edge)',
-            strokeWidth: 1.5,
-            strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
-          },
-        });
-      } else {
-        const [left, right] = pa.x <= pb.x ? [r.person_a, r.person_b] : [r.person_b, r.person_a];
-        out.push({
-          id: r.id,
-          source: left,
-          target: right,
-          sourceHandle: 'rs',
-          targetHandle: 'lt',
-          type: 'straight',
-          style: {
-            stroke: 'var(--tree-spouse-edge)',
-            strokeWidth: 2,
-            opacity: r.ended ? 0.3 : 0.9,
-            strokeDasharray: r.ended ? '6 5' : undefined,
-          },
-        });
-      }
-    }
-    return out;
-  }, [visibleRels, layout]);
+  const edges: Edge[] = useMemo(
+    () => buildEdges(visiblePeople, visibleRels, layout),
+    [visiblePeople, visibleRels, layout]
+  );
 
   // Undo/redo: every tree mutation records its inverse (see lib/ops.ts).
   const recordHistory = useCallback((entry: HistoryEntry) => {
