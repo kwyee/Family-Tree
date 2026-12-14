@@ -29,8 +29,13 @@ export async function middleware(request: NextRequest) {
 
   const isAuthed = !!user;
   const { pathname } = request.nextUrl;
+  // /api/stats is the one API route without sign-in: it checks STATS_TOKEN itself.
+  // Every other /api route requires a signed-in session.
   const isPublic =
-    pathname === '/' || pathname === '/references' || pathname.startsWith('/auth');
+    pathname === '/' ||
+    pathname === '/references' ||
+    pathname.startsWith('/auth') ||
+    pathname === '/api/stats';
 
   if (!isAuthed && !isPublic) {
     const url = request.nextUrl.clone();

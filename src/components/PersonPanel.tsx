@@ -16,6 +16,9 @@ function pickerName(p: Person): string {
   return p.birth_date ? `${displayName(p)} (b. ${p.birth_date.slice(0, 4)})` : displayName(p);
 }
 
+/** AI short-bio generation is hidden unless explicitly enabled (needs ANTHROPIC_API_KEY server-side). */
+const AI_SUMMARY_ENABLED = process.env.NEXT_PUBLIC_ENABLE_AI_SUMMARY === 'true';
+
 const REL_LABEL: Record<Relationship['type'], string> = {
   parent: 'Parent of',
   adoptive_parent: 'Adoptive parent of',
@@ -1166,13 +1169,15 @@ export function PersonForm({
       <div>
         <span className={label}>
           Short bio ({f.bio_short.length}/140){' '}
-          <button
-            onClick={generateShort}
-            disabled={generating}
-            className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 hover:bg-violet-200 disabled:opacity-40"
-          >
-            {generating ? 'Generating…' : '✨ AI generate from biography'}
-          </button>
+          {AI_SUMMARY_ENABLED && (
+            <button
+              onClick={generateShort}
+              disabled={generating}
+              className="ml-1 rounded bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-700 hover:bg-violet-200 disabled:opacity-40"
+            >
+              {generating ? 'Generating…' : '✨ AI generate from biography'}
+            </button>
+          )}
         </span>
         <textarea
           className={input}
