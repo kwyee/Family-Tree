@@ -320,7 +320,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           targetHandle: 't',
           type: 'smoothstep',
           style: {
-            stroke: '#a8a29e',
+            stroke: 'var(--tree-edge)',
             strokeWidth: 1.5,
             strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
           },
@@ -335,7 +335,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           targetHandle: 'lt',
           type: 'straight',
           style: {
-            stroke: '#f43f5e',
+            stroke: 'var(--tree-spouse-edge)',
             strokeWidth: 2,
             opacity: r.ended ? 0.3 : 0.9,
             strokeDasharray: r.ended ? '6 5' : undefined,

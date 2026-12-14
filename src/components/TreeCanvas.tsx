@@ -64,9 +64,10 @@ export function TreeCanvas({
       zoomOnPinch
       panOnDrag
       proOptions={{ hideAttribution: true }}
+      colorMode="system"
     >
       <FocusHandler focus={focus} nodes={nodes} />
-      <Background gap={24} color="#e7e5e4" />
+      <Background gap={24} color="var(--tree-grid)" />
       <Controls showInteractive={false} position="bottom-right" />
     </ReactFlow>
   );
