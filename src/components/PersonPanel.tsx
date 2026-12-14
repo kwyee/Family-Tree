@@ -7,6 +7,7 @@ import type { Person, Relationship, Profile, Gender, HonorificOverride } from '@
 import { displayName } from '@/lib/types';
 import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorific';
 import { formatHonorific, formatFullDate } from '@/lib/format';
+import { romanizeName } from '@/lib/nameRomanization';
 import { mergePeople } from '@/lib/merge';
 import { normalizeFacebookUrl, facebookLabel } from '@/lib/social';
 import { formatPartialDate, toPartialDateFields, toStoredPartialDate } from '@/lib/partialDate';
@@ -65,6 +66,9 @@ interface PersonPanelProps {
 
 export function PersonPanel(props: PersonPanelProps) {
   const [mode, setMode] = useState<'view' | 'edit'>('view');
+  // Chinese name pronunciation, revealed by tapping the name; starts closed so
+  // the honorific stays the first thing you see (the panel is keyed by person).
+  const [nameOpen, setNameOpen] = useState(false);
   const { person: p, onClose } = props;
 
   return (
@@ -81,7 +85,19 @@ export function PersonPanel(props: PersonPanelProps) {
           )}
           <div>
             <h2 className="text-lg font-semibold leading-tight">
-              {p.name_zh} {p.name_en && <span className="text-stone-500 font-normal">{p.name_en}</span>}
+              {p.name_zh && (
+                <button
+                  type="button"
+                  onClick={() => setNameOpen((o) => !o)}
+                  aria-expanded={nameOpen}
+                  aria-controls="person-name-zh"
+                  title={nameOpen ? 'Hide pronunciation' : 'Show pronunciation'}
+                  className="font-semibold underline decoration-stone-400 decoration-dotted underline-offset-4 hover:decoration-stone-700"
+                >
+                  {p.name_zh}
+                </button>
+              )}{' '}
+              {p.name_en && <span className="text-stone-500 font-normal">{p.name_en}</span>}
             </h2>
             {p.nicknames.length > 0 && (
               <p className="text-xs text-stone-500">“{p.nicknames.join('” “')}”</p>
@@ -92,6 +108,17 @@ export function PersonPanel(props: PersonPanelProps) {
           ✕
         </button>
       </div>
+      {nameOpen && p.name_zh && (
+        <NamePronunciation
+          person={p}
+          cantonese={props.cantonese}
+          showRomanization={props.profile.show_pinyin}
+          recordingPath={props.recordings.get(`person:${p.id}`) ?? null}
+          canEdit={props.canEdit}
+          treeId={props.treeId}
+          onChanged={props.onChanged}
+        />
+      )}
       {mode === 'view' ? (
         <ViewMode {...props} startEdit={() => setMode('edit')} />
       ) : (
@@ -112,6 +139,68 @@ export function PersonPanel(props: PersonPanelProps) {
   );
 }
 
+/**
+ * The Chinese name with its romanization over each character (pinyin, or
+ * jyutping in Cantonese mode; hidden when romanization is off), a speaker
+ * (recording if any, else TTS) and, for editors, a recorder. Shown under the
+ * header when the name is tapped. The name is shown as typed, never converted.
+ */
+function NamePronunciation({
+  person,
+  cantonese,
+  showRomanization,
+  recordingPath,
+  canEdit,
+  treeId,
+  onChanged,
+}: {
+  person: Person;
+  cantonese: boolean;
+  showRomanization: boolean;
+  recordingPath: string | null;
+  canEdit: boolean;
+  treeId: string;
+  onChanged: () => void;
+}) {
+  const segments = romanizeName(person.name_zh, cantonese);
+  return (
+    <div
+      id="person-name-zh"
+      className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2"
+    >
+      <span lang="zh" className="text-xl leading-loose">
+        {showRomanization
+          ? segments.map((s, i) =>
+              s.reading ? (
+                <ruby key={i} className="mx-0.5">
+                  {s.text}
+                  <rt className="text-[11px] font-normal text-stone-500">{s.reading}</rt>
+                </ruby>
+              ) : (
+                <span key={i}>{s.text}</span>
+              )
+            )
+          : person.name_zh}
+      </span>
+      <AudioButton
+        text={person.name_zh}
+        recordingPath={recordingPath}
+        voiceGender={person.gender}
+        cantonese={cantonese}
+        size="sm"
+      />
+      {canEdit && (
+        <Recorder
+          treeId={treeId}
+          subject={{ kind: 'person', personId: person.id }}
+          label={person.name_zh}
+          onSaved={onChanged}
+        />
+      )}
+    </div>
+  );
+}
+
 function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
   const { person: p, honorifics, english, profile, canEdit, isMe, recordings, treeId } = props;
   const [showAddRelative, setShowAddRelative] = useState(false);
@@ -124,7 +213,6 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
   const myRels = props.relationships
     .filter((r) => r.person_a === p.id || r.person_b === p.id)
     .sort((a, b) => relOrder(a) - relOrder(b));
-  const nameRec = recordings.get(`person:${p.id}`) ?? null;
 
   const deletePerson = async () => {
     if (props.isClaimed) {
@@ -211,29 +299,6 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           })}
           {profile.show_cousin_removed && english && (
             <p className="mt-1 text-xs text-stone-500">Your {english.replace(/^your /, '')}</p>
-          )}
-        </div>
-      )}
-
-      {/* Name pronunciation */}
-      {p.name_zh && (
-        <div className="flex items-center gap-2">
-          <span className="text-stone-500">Name:</span>
-          <span>{p.name_zh}</span>
-          <AudioButton
-            text={p.name_zh}
-            recordingPath={nameRec}
-            voiceGender={p.gender}
-            cantonese={props.cantonese}
-            size="sm"
-          />
-          {canEdit && (
-            <Recorder
-              treeId={treeId}
-              subject={{ kind: 'person', personId: p.id }}
-              label={p.name_zh}
-              onSaved={props.onChanged}
-            />
           )}
         </div>
       )}
