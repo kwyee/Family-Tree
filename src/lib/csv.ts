@@ -1,5 +1,6 @@
 import Papa from 'papaparse';
 import type { Person, Relationship } from './types';
+import { normalizeFacebookUrl } from './social';
 
 const PEOPLE_COLUMNS = [
   'id',
@@ -10,6 +11,7 @@ const PEOPLE_COLUMNS = [
   'occupations',
   'phone',
   'email',
+  'facebook',
   'birth_date',
   'birth_place',
   'death_date',
@@ -44,6 +46,7 @@ export function peopleToCsv(people: Person[]): string {
       p.occupations.join(';'),
       p.phone,
       p.email,
+      p.facebook_url,
       p.birth_date ?? '',
       p.birth_place,
       p.death_date ?? '',
@@ -97,6 +100,8 @@ export function parsePeopleCsv(csv: string, treeId: string): ParsedImport['peopl
     occupations: (row.occupations ?? '').split(';').map((s) => s.trim()).filter(Boolean),
     phone: row.phone ?? '',
     email: row.email ?? '',
+    // invalid links are dropped rather than failing the whole import on the DB check
+    facebook_url: normalizeFacebookUrl(row.facebook ?? '') ?? '',
     birth_date: nul(row.birth_date ?? ''),
     birth_place: row.birth_place ?? '',
     death_date: nul(row.death_date ?? ''),

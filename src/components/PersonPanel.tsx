@@ -8,6 +8,7 @@ import { displayName } from '@/lib/types';
 import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorific';
 import { formatHonorific, formatFullDate } from '@/lib/format';
 import { mergePeople } from '@/lib/merge';
+import { normalizeFacebookUrl, facebookLabel } from '@/lib/social';
 import { AudioButton } from './AudioButton';
 import { Recorder } from './Recorder';
 
@@ -273,6 +274,21 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
             <dd>
               <a className="underline" href={`mailto:${p.email}`}>
                 {p.email}
+              </a>
+            </dd>
+          </>
+        )}
+        {p.facebook_url && (
+          <>
+            <dt className="text-stone-400">Facebook</dt>
+            <dd>
+              <a
+                className="underline"
+                href={p.facebook_url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {facebookLabel(p.facebook_url)}
               </a>
             </dd>
           </>
@@ -932,6 +948,7 @@ export function PersonForm({
     occupations: person?.occupations.join(', ') ?? '',
     phone: person?.phone ?? '',
     email: person?.email ?? '',
+    facebook_url: person?.facebook_url ?? '',
     birth_date: person?.birth_date ?? '',
     birth_place: person?.birth_place ?? '',
     death_date: person?.death_date ?? '',
@@ -988,7 +1005,10 @@ export function PersonForm({
     }
   };
 
+  const facebookUrl = normalizeFacebookUrl(f.facebook_url);
+
   const save = async () => {
+    if (facebookUrl === null) return;
     if (!person && others) {
       const en = f.name_en.trim().toLowerCase();
       const zh = f.name_zh.trim();
@@ -1030,6 +1050,7 @@ export function PersonForm({
       occupations: f.occupations.split(',').map((s) => s.trim()).filter(Boolean),
       phone: f.phone.trim(),
       email: f.email.trim(),
+      facebook_url: facebookUrl,
       birth_date: f.birth_date || null,
       birth_place: f.birth_place.trim(),
       death_date: f.death_date || null,
@@ -1136,6 +1157,22 @@ export function PersonForm({
           <span className={label}>Email</span>
           <input className={input} value={f.email} onChange={set('email')} />
         </div>
+        <div className="col-span-2">
+          <span className={label}>Facebook profile</span>
+          <input
+            className={input}
+            value={f.facebook_url}
+            onChange={set('facebook_url')}
+            placeholder="facebook.com/jane.doe or profile link"
+            aria-invalid={facebookUrl === null}
+            aria-describedby="facebook-url-error"
+          />
+          {facebookUrl === null && (
+            <p id="facebook-url-error" className="mt-0.5 text-[11px] text-red-600">
+              Paste a facebook.com profile link or username.
+            </p>
+          )}
+        </div>
         <div>
           <span className={label}>Birth date</span>
           <input type="date" className={input} value={f.birth_date} onChange={set('birth_date')} />
@@ -1205,7 +1242,7 @@ export function PersonForm({
       <div className="flex gap-2">
         <button
           onClick={save}
-          disabled={busy}
+          disabled={busy || facebookUrl === null}
           className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
         >
           {busy ? 'Saving…' : 'Save'}
