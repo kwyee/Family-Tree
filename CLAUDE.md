@@ -5,24 +5,30 @@
   supabase start          # local Postgres + auth + storage (Docker/OrbStack)
   npm run dev -- -p 3001  # port 3000 is taken by OrbStack Helper on this machine
 
-Sign-in on localhost: email magic link via the landing page's "Local dev" box;
+Sign-in (all environments): email magic link on the landing page (Google OAuth removed
+for now). On localhost set NEXT_PUBLIC_ENABLE_DEV_LOGIN=true for the Mailpit hint;
 emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 `psql postgresql://postgres:postgres@127.0.0.1:54322/postgres -f supabase/seed.sql`
 (after first sign-in).
 
 ## Deploy
 
-Cloud is NOT set up yet. When ready:
-1. `supabase login`, `supabase projects create family-tree --org-id bnrtyruwlocutxmpbynq --db-password "$(openssl rand -base64 32)" --region us-east-1`, `supabase link`, `supabase db push`
-2. Configure Google OAuth provider in Supabase (user supplies the Google Cloud client id/secret)
-3. `vercel env add` NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (and optional ANTHROPIC_API_KEY), then `vercel --prod`
-
+- Supabase project "Family Tree" (ref ayfxbfwdiaxlbodignzg, us-east-1), linked; schema
+  changes ship with `supabase db push --remote` (dry-run first with `--dry-run`)
+- Vercel project kensoft/family-tree, prod URL https://family-tree-beta-five.vercel.app;
+  env vars NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (publishable key) set for
+  all environments. Never set NEXT_PUBLIC_ENABLE_DEV_LOGIN in Vercel. ANTHROPIC_API_KEY
+  (short-bio summary) not set yet
+- Supabase's built-in email only delivers to the Supabase org's own members, a few per hour:
+  inviting family needs custom SMTP (Authentication > SMTP Settings)
+- Supabase Auth URL config: Site URL = prod URL; redirects = prod /auth/callback and
+  https://family-tree-*-kensoft.vercel.app/**
 
 ## Security
 - RLS on all tables (see supabase/migrations/)
 - .env files gitignored, no secrets in source code; local .env.local holds only Supabase's public local-dev defaults
 - No service-role key in client code; storage bucket `recordings` is private, access via RLS + signed URLs
-- Deployment Protection: app has its own auth (Supabase); verify Vercel SSO state at first deploy
+- Deployment Protection: prod URL is public (app has its own auth); per-deployment URLs require Vercel login
 
 ## Notes
 - `npm test` = vitest (kinship engine + layout + visibility horizon); keep these green — they encode correct Chinese honorifics and the privacy boundary
