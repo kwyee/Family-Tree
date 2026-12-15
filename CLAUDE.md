@@ -27,8 +27,13 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 - Keep-alive: .github/workflows/keepalive.yml calls /api/stats every 5 days (free Supabase
   pauses after ~7 days without DB activity); needs GitHub secret STATS_TOKEN. GitHub disables
   scheduled workflows after 60 days with no repo activity
-- Supabase's built-in email only delivers to the Supabase org's own members, a few per hour:
-  inviting family needs custom SMTP (Authentication > SMTP Settings)
+- Auth email (magic links, invites) goes through Postmark SMTP: smtp.postmarkapp.com:587,
+  Server API token as user and password, default transactional stream `outbound`, sender
+  no-reply@kensoft.ca. Free plan = 100 emails/month with no overage (next tier $15/mo).
+  Postmark only sends outside verified domains once the account is approved
+- kensoft.ca DNS is on Cloudflare: DKIM TXT 20261215033226pm._domainkey, Return-Path CNAME
+  pm-bounces -> pm.mtasv.net (DNS only, never proxied), DMARC p=none. Cloudflare Email
+  Routing handles inbound mail. Supabase email rate limit: Auth > Rate Limits (30/h)
 - Supabase Auth URL config: Site URL = prod URL; redirects = prod /auth/callback and
   https://family-tree-*-kensoft.vercel.app/**
 
