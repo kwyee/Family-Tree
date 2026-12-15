@@ -29,6 +29,7 @@ const person = (id: string, birth: string): Person => ({
   death_date: null,
   death_date_precision: 'day',
   birth_date_estimated: false,
+  birth_date_precision: 'day',
   death_place: '',
   bio_md: '',
   bio_short: '',

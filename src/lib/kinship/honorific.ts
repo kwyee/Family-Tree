@@ -6,6 +6,7 @@ import * as OpenCC from 'opencc-js';
 import type { KinGraph, Step } from './graph';
 import { findPath } from './graph';
 import { shortTitle } from './short';
+import { bornBefore } from '../partialDate';
 
 // Cantonese (广东/香港) kinship terms: 老窦, 阿爺, 阿嫲, 阿公, 阿婆, 舅父…
 relationship.setMode('guangdong', modes.guangdong.data);
@@ -50,8 +51,9 @@ export function pathToChains(g: KinGraph, meId: string, path: Step[]): string[] 
       if (!sib?.gender) return [];
       const older = sib.gender === 'male' ? '哥哥' : '姐姐';
       const younger = sib.gender === 'male' ? '弟弟' : '妹妹';
-      if (sib.birth_date && before?.birth_date) {
-        segOptions.push([sib.birth_date < before.birth_date ? older : younger]);
+      const sibOlder = before ? bornBefore(sib, before) : null;
+      if (sibOlder !== null) {
+        segOptions.push([sibOlder ? older : younger]);
       } else {
         segOptions.push([older, younger]);
       }
@@ -90,12 +92,11 @@ const OLDER_YOUNGER_PAIRS: [string, string][] = [
  */
 function disambiguateByAge(
   terms: string[],
-  meBirth: string | null,
-  targetBirth: string | null,
+  /** bornBefore(target, me): null when the birth dates can't tell */
+  targetOlder: boolean | null,
   sameGeneration: boolean
 ): string[] {
-  if (!sameGeneration || !meBirth || !targetBirth || terms.length < 2) return terms;
-  const targetOlder = targetBirth < meBirth;
+  if (!sameGeneration || targetOlder === null || terms.length < 2) return terms;
   const drop = new Set<string>();
   for (const a of terms) {
     for (const b of terms) {
@@ -267,7 +268,7 @@ export function computeHonorifics(
 
   const ups = path.filter((s) => s.type === 'parent').length;
   const downs = path.filter((s) => s.type === 'child').length;
-  terms = disambiguateByAge(terms, me.birth_date, target.birth_date, ups === downs);
+  terms = disambiguateByAge(terms, bornBefore(target, me), ups === downs);
 
   return terms.slice(0, 3).map((t) => toHonorific(t, cantonese));
 }

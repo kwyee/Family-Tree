@@ -23,6 +23,7 @@ const person = (
   facebook_url: '',
   birth_date: birth,
   birth_date_estimated: false,
+  birth_date_precision: 'day',
   birth_place: '',
   death_date: null,
   death_date_precision: 'day',

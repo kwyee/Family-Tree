@@ -49,13 +49,6 @@ export function capitalize(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-/** Localized full date for panels ("Jan 1, 1982"); falls back to the raw string. */
-export function formatFullDate(d: string): string {
-  const date = new Date(`${d}T00:00:00`);
-  if (isNaN(date.getTime())) return d;
-  return date.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
 /** Card lifespan: "1920 – 1990", "~1920 – 1990" (estimated birth), "? – 1990", "1985". */
 export function formatDates(
   p: Pick<Person, 'birth_date' | 'birth_date_estimated' | 'death_date'>

@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { TreeOps } from '@/lib/ops';
 import type { Person, Relationship, RelationshipType } from '@/lib/types';
 import { displayName } from '@/lib/types';
+import { formatPartialDate } from '@/lib/partialDate';
 
 export function RelationshipPanel({
   relationship: r,
@@ -138,11 +139,11 @@ export function RelationshipPanel({
             <span className={label}>Date</span>
             {isParental ? (
               <>
+                {/* text, not a date input: a year-only birth date must not show as Jan 1 */}
                 <input
-                  type="date"
                   className={`${input} bg-stone-50 text-stone-500`}
                   disabled
-                  value={b?.birth_date ?? ''}
+                  value={b?.birth_date ? formatPartialDate(b.birth_date, b.birth_date_precision) : ''}
                 />
                 <p className="mt-0.5 text-[10px] text-stone-400">
                   Fixed to {b ? displayName(b) : 'the child'}&apos;s birth date

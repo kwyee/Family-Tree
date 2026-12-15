@@ -33,6 +33,7 @@ function person(id: string, gender: 'male' | 'female', birth: string | null): Pe
     death_date: null,
     death_date_precision: 'day',
     birth_date_estimated: false,
+    birth_date_precision: 'day',
     death_place: '',
     bio_md: '',
     bio_short: '',
@@ -219,6 +220,61 @@ describe('siblings linked via a genderless placeholder parent', () => {
 
   it('the placeholder itself gets no honorific while its gender is unknown', () => {
     expect(computeHonorifics(g2, 'a', 'ph')).toEqual([]);
+  });
+});
+
+describe('older/younger with year-only birth dates', () => {
+  const at = (p: Person, birth_date_precision: Person['birth_date_precision']): Person => ({
+    ...p,
+    birth_date_precision,
+  });
+  const zhOf = (g2: ReturnType<typeof buildGraph>, me: string, t: string) =>
+    computeHonorifics(g2, me, t).map((h) => h.simplified);
+  const siblings = (bro: Person) =>
+    buildGraph(
+      [person('dad', 'male', '1960-01-01'), person('me', 'male', '1990-05-03'), bro],
+      [rel('parent', 'dad', 'me'), rel('parent', 'dad', bro.id)]
+    );
+
+  it('a different year still decides it', () => {
+    const g2 = siblings(at(person('bro', 'male', '1988-01-01'), 'year'));
+    expect(zhOf(g2, 'me', 'bro')).toEqual(['哥哥']);
+    expect(zhOf(g2, 'bro', 'me')).toEqual(['弟弟']);
+  });
+
+  it('the same year is not read as Jan 1 (would wrongly make him older)', () => {
+    const g2 = siblings(at(person('bro', 'male', '1990-01-01'), 'year'));
+    expect(zhOf(g2, 'me', 'bro').sort()).toEqual(['哥哥', '弟弟'].sort());
+  });
+
+  it('same month at month precision is undecided, a different month decides', () => {
+    expect(zhOf(siblings(at(person('bro', 'male', '1990-05-01'), 'month')), 'me', 'bro').sort())
+      .toEqual(['哥哥', '弟弟'].sort());
+    expect(zhOf(siblings(at(person('bro', 'male', '1990-03-01'), 'month')), 'me', 'bro'))
+      .toEqual(['哥哥']);
+  });
+
+  it('cousins: same year-only birth year leaves both 堂哥 and 堂弟', () => {
+    const cousins = (cousin: Person) =>
+      buildGraph(
+        [
+          person('gf', 'male', '1930-01-01'),
+          person('dad', 'male', '1960-01-01'),
+          person('uncle', 'male', '1955-01-01'),
+          person('me', 'male', '1990-05-03'),
+          cousin,
+        ],
+        [
+          rel('parent', 'gf', 'dad'),
+          rel('parent', 'gf', 'uncle'),
+          rel('parent', 'dad', 'me'),
+          rel('parent', 'uncle', cousin.id),
+        ]
+      );
+    const same = zhOf(cousins(at(person('cousin', 'male', '1990-01-01'), 'year')), 'me', 'cousin');
+    expect(same).toEqual(expect.arrayContaining(['堂哥', '堂弟']));
+    expect(zhOf(cousins(at(person('cousin', 'male', '1985-01-01'), 'year')), 'me', 'cousin'))
+      .toEqual(['堂哥']);
   });
 });
 

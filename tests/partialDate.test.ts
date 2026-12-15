@@ -6,6 +6,7 @@ import {
   formatPartialDate,
   birthYearLabel,
   isDeceased,
+  bornBefore,
 } from '../src/lib/partialDate';
 import { formatDates } from '../src/lib/format';
 
@@ -87,5 +88,26 @@ describe('display', () => {
   it('counts any death date as deceased, even year-only', () => {
     expect(isDeceased({ death_date: '1990-01-01' })).toBe(true);
     expect(isDeceased({ death_date: null })).toBe(false);
+  });
+});
+
+describe('bornBefore', () => {
+  const b = (birth_date: string | null, birth_date_precision: 'year' | 'month' | 'day' = 'day') => ({
+    birth_date,
+    birth_date_precision,
+  });
+
+  it('compares at the coarser of the two precisions', () => {
+    expect(bornBefore(b('1988-01-01', 'year'), b('1990-05-03'))).toBe(true);
+    expect(bornBefore(b('1990-05-03'), b('1988-01-01', 'year'))).toBe(false);
+    expect(bornBefore(b('1990-01-01', 'year'), b('1990-05-03'))).toBeNull();
+    expect(bornBefore(b('1990-05-01', 'month'), b('1990-05-20'))).toBeNull();
+    expect(bornBefore(b('1990-04-01', 'month'), b('1990-05-20'))).toBe(true);
+  });
+
+  it('exact dates behave like the old string comparison; missing dates are unknown', () => {
+    expect(bornBefore(b('1990-05-03'), b('1990-05-04'))).toBe(true);
+    expect(bornBefore(b('1990-05-03'), b('1990-05-03'))).toBe(false);
+    expect(bornBefore(b(null), b('1990-05-03'))).toBeNull();
   });
 });
