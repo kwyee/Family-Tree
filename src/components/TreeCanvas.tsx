@@ -1,11 +1,12 @@
 'use client';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ReactFlow,
   Background,
   Controls,
   useReactFlow,
   type Edge,
+  type NodeChange,
   type NodeMouseHandler,
   type EdgeMouseHandler,
 } from '@xyflow/react';
@@ -30,6 +31,7 @@ export interface Focus {
 export function TreeCanvas({
   nodes,
   edges,
+  positions,
   focus,
   onReady,
   onSelectPerson,
@@ -38,6 +40,8 @@ export function TreeCanvas({
 }: {
   nodes: PersonFlowNode[];
   edges: Edge[];
+  /** final layout positions; focus aims here even while cards are animating */
+  positions: ReadonlyMap<string, { x: number; y: number }>;
   focus: Focus | null;
   /** fires once the canvas is initialized (after the initial fitView) */
   onReady?: () => void;
@@ -48,9 +52,38 @@ export function TreeCanvas({
   const onNodeClick: NodeMouseHandler = (_, node) => onSelectPerson(node.id);
   const onEdgeClick: EdgeMouseHandler = (_, edge) => onSelectRelationship(edge.id);
 
+  // React Flow rebuilds a node's internals from the node object we pass and
+  // keeps its measured size only if that object carries `measured`. Our nodes
+  // are rebuilt often (every frame while a fold animates), so without this
+  // each update re-measures every card and edges vanish meanwhile. Cards
+  // grow with their text, so the size must come from React Flow, not a constant.
+  const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(
+    new Map()
+  );
+  const onNodesChange = useCallback((changes: NodeChange<PersonFlowNode>[]) => {
+    const measured = changes.flatMap((c) =>
+      c.type === 'dimensions' && c.dimensions ? [[c.id, c.dimensions] as const] : []
+    );
+    if (!measured.length) return;
+    setSizes((prev) => {
+      const next = new Map(prev);
+      for (const [id, d] of measured) next.set(id, d);
+      return next;
+    });
+  }, []);
+  const sizedNodes = useMemo(
+    () =>
+      nodes.map((n) => {
+        const m = sizes.get(n.id);
+        return m ? { ...n, measured: m } : n;
+      }),
+    [nodes, sizes]
+  );
+
   return (
     <ReactFlow
-      nodes={nodes}
+      nodes={sizedNodes}
+      onNodesChange={onNodesChange}
       edges={edges}
       nodeTypes={nodeTypes}
       edgeTypes={edgeTypes}
@@ -69,21 +102,27 @@ export function TreeCanvas({
       proOptions={{ hideAttribution: true }}
       colorMode="system"
     >
-      <FocusHandler focus={focus} nodes={nodes} />
+      <FocusHandler focus={focus} positions={positions} />
       <Background gap={24} color="var(--tree-grid)" />
       <Controls showInteractive={false} position="bottom-right" />
     </ReactFlow>
   );
 }
 
-function FocusHandler({ focus, nodes }: { focus: Focus | null; nodes: PersonFlowNode[] }) {
+function FocusHandler({
+  focus,
+  positions,
+}: {
+  focus: Focus | null;
+  positions: ReadonlyMap<string, { x: number; y: number }>;
+}) {
   const { setCenter, getZoom, flowToScreenPosition } = useReactFlow();
   useEffect(() => {
     if (!focus) return;
-    const node = nodes.find((n) => n.id === focus.id);
-    if (!node) return;
-    const cx = node.position.x + 95;
-    const cy = node.position.y + 48;
+    const pos = positions.get(focus.id);
+    if (!pos) return;
+    const cx = pos.x + 95;
+    const cy = pos.y + 48;
     if (focus.mode === 'ensure') {
       // Skip the pan when the node is already comfortably visible and not
       // covered by the header or the detail panel (right on desktop, bottom

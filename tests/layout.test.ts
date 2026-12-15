@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { computeLayout, NODE_W, COUPLE_GAP, LABELLED_GAP } from '../src/lib/layout';
+import {
+  buildFamilyGraph,
+  computeLayout,
+  foldUpSet,
+  NODE_W,
+  COUPLE_GAP,
+  LABELLED_GAP,
+} from '../src/lib/layout';
 import type { Person, Relationship } from '../src/lib/types';
 
 let seq = 0;
@@ -113,6 +120,116 @@ describe('computeLayout', () => {
     expect(positions.has('gf')).toBe(true);
     expect(positions.has('gm')).toBe(true);
     expect(positions.has('dad')).toBe(false);
+  });
+});
+
+describe('fold up (family of origin)', () => {
+  // Ken (kdad+kmom's son) married Mei (mdad+mmom's daughter, mgf's granddaughter).
+  // Mei's sister Lin married Ken's brother Tom. Mei's brother Hao married Hwife,
+  // whose father Hwp is also on record.
+  const fam = [
+    'kdad', 'kmom', 'ken', 'tom', 'mgf', 'mdad', 'mmom', 'mei', 'lin', 'hao',
+    'hwife', 'hwp', 'hk', 'jia', 'jspouse', 'lt',
+  ].map((id, i) => person(id, `19${String(10 + i * 5).padStart(2, '0')}-01-01`));
+  const famRels = [
+    rel('marriage', 'kdad', 'kmom'),
+    rel('parent', 'kdad', 'ken'),
+    rel('parent', 'kmom', 'ken'),
+    rel('parent', 'kdad', 'tom'),
+    rel('parent', 'mgf', 'mdad'),
+    rel('marriage', 'mdad', 'mmom'),
+    ...['mei', 'lin', 'hao'].flatMap((c) => [rel('parent', 'mdad', c), rel('parent', 'mmom', c)]),
+    rel('marriage', 'ken', 'mei'),
+    rel('parent', 'ken', 'jia'),
+    rel('parent', 'mei', 'jia'),
+    rel('marriage', 'jia', 'jspouse'),
+    rel('marriage', 'lin', 'tom'),
+    rel('parent', 'lin', 'lt'),
+    rel('parent', 'tom', 'lt'),
+    rel('marriage', 'hao', 'hwife'),
+    rel('parent', 'hwp', 'hwife'),
+    rel('parent', 'hao', 'hk'),
+  ];
+  const g = buildFamilyGraph(fam, famRels);
+  const sorted = (s: Set<string>): string[] => [...s].sort();
+
+  it('hides ancestors, siblings and stranded in-laws, keeping the sister linked elsewhere', () => {
+    expect(sorted(foldUpSet(g, 'mei'))).toEqual(
+      ['hao', 'hk', 'hwife', 'hwp', 'mdad', 'mgf', 'mmom'].sort()
+    );
+  });
+
+  it('never hides the person, their spouse or their descendants', () => {
+    const set = foldUpSet(g, 'mei');
+    for (const id of ['mei', 'ken', 'jia', 'jspouse']) expect(set.has(id), id).toBe(false);
+  });
+
+  it('keeps the linked sister, her husband and their child, but folds her parents', () => {
+    const set = foldUpSet(g, 'mei');
+    for (const id of ['lin', 'tom', 'lt']) expect(set.has(id), id).toBe(false);
+    expect(set.has('mdad')).toBe(true);
+  });
+
+  it('is empty for someone with no parents on record', () => {
+    expect(foldUpSet(g, 'kdad').size).toBe(0);
+    expect(foldUpSet(g, 'hwp').size).toBe(0);
+  });
+
+  it('folds everyone but me in the base fixture', () => {
+    const set = foldUpSet(buildFamilyGraph(people, rels), 'me');
+    expect(sorted(set)).toEqual(['bro', 'cousin', 'dad', 'gf', 'gm', 'mom', 'uncle']);
+  });
+
+  it('computeLayout drops folded people and reports them per owner', () => {
+    const { positions, hidden, hiddenBy } = computeLayout(fam, famRels, new Set(), new Set(['mei']));
+    expect(positions.has('mdad')).toBe(false);
+    expect(positions.has('lin')).toBe(true);
+    expect(hidden.has('hwp')).toBe(true);
+    expect(hiddenBy.get('mei')?.size).toBe(7);
+  });
+
+  it('counts both directions when a person is folded up and collapsed down', () => {
+    const { hiddenBy } = computeLayout(fam, famRels, new Set(['mei']), new Set(['mei']));
+    // 7 family of origin + jia and her spouse
+    expect(hiddenBy.get('mei')?.size).toBe(9);
+  });
+
+  it('hides a collapsed person who sits inside someone else\'s upward fold', () => {
+    const { hidden } = computeLayout(fam, famRels, new Set(['hao']), new Set(['mei']));
+    expect(hidden.has('hao')).toBe(true);
+  });
+});
+
+describe('fold up splitting the tree', () => {
+  // Leaf niece Sze (no spouse, no children) whose aunt Wah married into the
+  // big Chen family where the viewer, Ming, lives.
+  const ps = ['shu', 'chau', 'wah', 'sze', 'pak', 'ho', 'ming', 'ming2'].map((id) =>
+    person(id, '1950-01-01')
+  );
+  const rs = [
+    rel('parent', 'shu', 'chau'),
+    rel('parent', 'shu', 'wah'),
+    rel('parent', 'chau', 'sze'),
+    rel('parent', 'pak', 'ho'),
+    rel('marriage', 'ho', 'wah'),
+    rel('parent', 'ho', 'ming'),
+    rel('parent', 'wah', 'ming'),
+    rel('parent', 'ho', 'ming2'),
+  ];
+  const g2 = buildFamilyGraph(ps, rs);
+
+  it('keeps the viewer\'s side when a leaf folds away its own family', () => {
+    expect([...foldUpSet(g2, 'sze', 'ming')].sort()).toEqual(['chau', 'shu']);
+  });
+
+  it('without a viewer, keeps the largest piece as the rest of the tree', () => {
+    expect([...foldUpSet(g2, 'sze')].sort()).toEqual(['chau', 'shu']);
+  });
+
+  it('folds the rest when the viewer is inside the folded family', () => {
+    // Viewer chau is folded away, so no piece is anchored by them and
+    // the largest remaining piece (the Chens) stays.
+    expect([...foldUpSet(g2, 'sze', 'chau')].sort()).toEqual(['chau', 'shu']);
   });
 });
 

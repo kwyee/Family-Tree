@@ -21,8 +21,17 @@ import {
   type DisplayHonorific,
 } from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
-import { computeLayout } from '@/lib/layout';
+import { buildFamilyGraph, computeLayout } from '@/lib/layout';
 import { buildEdges, exBadges } from '@/lib/treeEdges';
+import {
+  addFold,
+  canFold,
+  foldsHiding,
+  foldsStorageKey,
+  parseFolds,
+  sanitizeFolds,
+  serializeFolds,
+} from '@/lib/folds';
 import { buildSearchIndex } from '@/lib/search';
 import { formatHonorific } from '@/lib/format';
 import { TreeCanvas, type Focus } from './TreeCanvas';
@@ -30,6 +39,7 @@ import type { PersonFlowNode } from './PersonNode';
 import { PersonPanel, PersonForm } from './PersonPanel';
 import { RelationshipPanel } from './RelationshipPanel';
 import { SearchBar } from './SearchBar';
+import { useFoldAnimation } from './useFoldAnimation';
 
 type Selection =
   | { kind: 'person'; id: string }
@@ -54,7 +64,10 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   const [profile, setProfile] = useState<Omit<Profile, 'user_id'>>(DEFAULT_PROFILE);
   const [recordingRows, setRecordingRows] = useState<Recording[]>([]);
   const [loading, setLoading] = useState(true);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+  // Folded cards (parents, siblings and descendants hidden), saved per tree and user.
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
+  const foldsLoaded = useRef(false);
+  const [toast, setToast] = useState<{ message: string; undo: () => void } | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   // Returns false when the user keeps their unsaved changes (callers skip focus etc).
   const changeSelection = useCallback((next: Selection): boolean => {
@@ -71,6 +84,16 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       data: { user },
     } = await supabase.auth.getUser();
     setUserId(user?.id ?? null);
+    if (user && !foldsLoaded.current) {
+      foldsLoaded.current = true;
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(foldsStorageKey(treeId, user.id));
+      } catch {
+        // storage unavailable (private mode, blocked): start unfolded
+      }
+      setCollapsed(new Set(parseFolds(raw)));
+    }
     const [p, r, m, prof, rec, ovr] = await Promise.all([
       supabase.from('people').select('*').eq('tree_id', treeId).order('birth_date'),
       supabase.from('relationships').select('*').eq('tree_id', treeId),
@@ -262,28 +285,86 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     [visiblePeople, honorifics, english]
   );
 
-  const layout = useMemo(
-    () => computeLayout(visiblePeople, visibleRels, collapsed),
-    [visiblePeople, visibleRels, collapsed]
+  const familyGraph = useMemo(
+    () => buildFamilyGraph(visiblePeople, visibleRels),
+    [visiblePeople, visibleRels]
+  );
+  // Stored folds can name people who are gone or nested in another fold.
+  const activeFolds = useMemo(
+    () => sanitizeFolds(familyGraph, collapsed, perspectiveId),
+    [familyGraph, collapsed, perspectiveId]
   );
 
-  const toggleCollapse = useCallback((id: string) => {
-    setCollapsed((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }, []);
+  const layout = useMemo(
+    () => computeLayout(visiblePeople, visibleRels, activeFolds, activeFolds, perspectiveId),
+    [visiblePeople, visibleRels, activeFolds, perspectiveId]
+  );
+
+  useEffect(() => {
+    if (!userId || !foldsLoaded.current) return;
+    try {
+      localStorage.setItem(foldsStorageKey(treeId, userId), serializeFolds(collapsed));
+    } catch {
+      // storage full or unavailable: folds just won't survive a reload
+    }
+  }, [collapsed, treeId, userId]);
+
+  const toggleCollapse = useCallback(
+    (id: string) => {
+      setCollapsed((prev) => {
+        if (!prev.has(id)) return addFold(familyGraph, prev, id, perspectiveId);
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+    },
+    [familyGraph, perspectiveId]
+  );
+
+  // Cards currently showing a "+N" bubble.
+  const foldedCards = useMemo(
+    () =>
+      [...activeFolds].filter(
+        (id) => layout.positions.has(id) && (layout.hiddenBy.get(id)?.size ?? 0) > 0
+      ),
+    [activeFolds, layout]
+  );
+
+  const showAll = useCallback(() => {
+    const n = layout.hidden.size;
+    // Unfolding several cards at once is easy to regret: ask first.
+    if (
+      foldedCards.length >= 2 &&
+      !confirm(
+        `Show everyone? This opens ${foldedCards.length} folded cards (${n} hidden ${n === 1 ? 'person' : 'people'}).`
+      )
+    )
+      return;
+    const before = collapsed;
+    setCollapsed(new Set());
+    setToast({ message: 'Showing everyone', undo: () => setCollapsed(before) });
+  }, [collapsed, foldedCards, layout.hidden]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 6000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // Open whichever folds hide `id`, then bring it into view.
+  const revealAndFocus = useCallback(
+    (id: string, mode: Focus['mode']) => {
+      const owners = foldsHiding(layout.hiddenBy, id);
+      if (owners.length)
+        setCollapsed((prev) => new Set([...prev].filter((f) => !owners.includes(f))));
+      setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode }));
+    },
+    [layout.hiddenBy]
+  );
 
   const exBadgeOf = useMemo(() => exBadges(visiblePeople, visibleRels), [visiblePeople, visibleRels]);
 
   const nodes: PersonFlowNode[] = useMemo(() => {
-    const hasChildren = new Set(
-      visibleRels
-        .filter((r) => r.type === 'parent' || r.type === 'adoptive_parent')
-        .map((r) => r.person_a)
-    );
     return visiblePeople
       .filter((p) => layout.positions.has(p.id))
       .map((p) => {
@@ -297,8 +378,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             honorific: h ? formatHonorific(h, profile) : null,
             english: profile.show_cousin_removed ? (english.get(p.id) ?? null) : null,
             isMe: p.id === perspectiveId,
-            hasChildren: hasChildren.has(p.id),
-            isCollapsed: collapsed.has(p.id),
+            canCollapse: canFold(familyGraph, p.id),
+            isCollapsed: activeFolds.has(p.id),
+            hiddenCount: activeFolds.has(p.id) ? (layout.hiddenBy.get(p.id)?.size ?? 0) : 0,
             recordingPath: h ? (latestRecordings.get(`term:${h.simplified}`) ?? null) : null,
             photoUrl: photoUrlFor(p),
             voiceGender,
@@ -309,12 +391,14 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           selected: selection?.kind === 'person' && selection.id === p.id,
         };
       });
-  }, [visiblePeople, visibleRels, layout, honorifics, english, profile, perspectiveId, collapsed, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
+  }, [visiblePeople, familyGraph, layout, honorifics, english, profile, perspectiveId, activeFolds, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
 
   const edges: Edge[] = useMemo(
     () => buildEdges(visiblePeople, visibleRels, layout),
     [visiblePeople, visibleRels, layout]
   );
+
+  const animated = useFoldAnimation(nodes, edges, activeFolds, layout.hiddenBy);
 
   // Undo/redo: every tree mutation records its inverse (see lib/ops.ts).
   const recordHistory = useCallback((entry: HistoryEntry) => {
@@ -373,9 +457,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       }
       changeSelection(personId ? { kind: 'person', id: personId } : null);
       await reload();
-      if (personId) setFocus((f) => ({ id: personId, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
+      if (personId) revealAndFocus(personId, 'ensure');
     },
-    [myMember, supabase, reload, changeSelection]
+    [myMember, supabase, reload, changeSelection, revealAndFocus]
   );
 
   // Merging is not undoable (relationships get re-pointed in place), so the
@@ -428,9 +512,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             index={searchIndex}
             people={visiblePeople}
             honorifics={honorifics}
+            hiddenIds={layout.hidden}
             onPick={(id) => {
-              if (changeSelection({ kind: 'person', id }))
-                setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode: 'center' }));
+              if (changeSelection({ kind: 'person', id })) revealAndFocus(id, 'center');
             }}
           />
         </div>
@@ -461,6 +545,15 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
               ↷
             </button>
           </span>
+        )}
+        {layout.hidden.size > 0 && (
+          <button
+            onClick={showAll}
+            className="pointer-events-auto rounded-full bg-white/95 px-3 py-1.5 text-xs font-medium text-stone-700 shadow-sm hover:bg-stone-100"
+            title="Unfold every collapsed card"
+          >
+            Show all ({layout.hidden.size} hidden)
+          </button>
         )}
         {viewAsPerson ? (
           <span className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-800 shadow-sm">
@@ -508,8 +601,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       ) : (
         <ReactFlowProvider>
           <TreeCanvas
-            nodes={nodes}
-            edges={edges}
+            nodes={animated.nodes}
+            edges={animated.edges}
+            positions={layout.positions}
             focus={focus}
             onReady={onCanvasReady}
             onSelectPerson={(id) => {
@@ -549,8 +643,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           onChanged={reload}
           onViewAs={viewAs}
           onSelectPerson={(id) => {
-            if (changeSelection({ kind: 'person', id }))
-              setFocus((f) => ({ id, nonce: (f?.nonce ?? 0) + 1, mode: 'ensure' }));
+            if (changeSelection({ kind: 'person', id })) revealAndFocus(id, 'ensure');
           }}
           onSelectRelationship={(id) => changeSelection({ kind: 'rel', id })}
         />
@@ -592,6 +685,24 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
               ? 'This person will be permanently linked as you.'
               : 'After saving, open the person and use “+ Add relative” to connect them. Unconnected people are visible only to you until linked.'}
           </p>
+        </div>
+      )}
+
+      {toast && (
+        <div
+          role="status"
+          className="pointer-events-auto fixed bottom-6 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-full bg-stone-900 px-4 py-2 text-sm text-white shadow-lg"
+        >
+          {toast.message}
+          <button
+            onClick={() => {
+              toast.undo();
+              setToast(null);
+            }}
+            className="font-semibold text-amber-300 hover:text-amber-200"
+          >
+            Undo
+          </button>
         </div>
       )}
     </div>
