@@ -329,8 +329,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
 
   const showAll = useCallback(() => {
     const n = layout.hidden.size;
+    // Unfolding several cards at once is easy to regret: ask first.
     if (
-      foldedCards.length >= 3 &&
+      foldedCards.length >= 2 &&
       !confirm(
         `Show everyone? This opens ${foldedCards.length} folded cards (${n} hidden ${n === 1 ? 'person' : 'people'}).`
       )
