@@ -8,10 +8,13 @@ export function PartialDateInput({
   value,
   onChange,
   invalid,
+  label,
 }: {
   value: PartialDateFields;
   onChange: (v: PartialDateFields) => void;
   invalid: boolean;
+  /** accessible-name prefix: "Birth" → "Birth year", "Birth month", "Birth day" */
+  label: string;
 }): React.ReactElement {
   const box = 'rounded-lg border border-stone-300 px-1.5 py-1.5 text-sm';
   const year = Number(value.year);
@@ -27,7 +30,7 @@ export function PartialDateInput({
           inputMode="numeric"
           maxLength={4}
           placeholder="Year"
-          aria-label="Death year"
+          aria-label={`${label} year`}
           aria-invalid={invalid}
           value={value.year}
           onChange={(e) => {
@@ -37,7 +40,7 @@ export function PartialDateInput({
         />
         <select
           className={`${box} w-24`}
-          aria-label="Death month"
+          aria-label={`${label} month`}
           value={value.month}
           disabled={!value.year}
           onChange={(e) =>
@@ -53,7 +56,7 @@ export function PartialDateInput({
         </select>
         <select
           className={`${box} w-20`}
-          aria-label="Death day"
+          aria-label={`${label} day`}
           value={value.day}
           disabled={!value.month}
           onChange={(e) => onChange({ ...value, day: e.target.value })}

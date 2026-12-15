@@ -14,7 +14,8 @@ import type { Person, Relationship } from '../src/lib/types';
 const person = (id: string): Person => ({
   id, tree_id: 't', name_en: id, name_zh: '', gender: 'male', nicknames: [], occupations: [],
   photo_path: null, placeholder: false, created_by: null, phone: '', email: '', facebook_url: '',
-  birth_date: null, birth_date_estimated: false, birth_place: '', death_date: null,
+  birth_date: null, birth_date_precision: 'day', birth_date_estimated: false, birth_place: '',
+  death_date: null,
   death_date_precision: 'day', death_place: '', bio_md: '', bio_short: '',
   created_at: '', updated_at: '',
 });

@@ -14,6 +14,7 @@ const PEOPLE_COLUMNS = [
   'email',
   'facebook',
   'birth_date',
+  'birth_date_precision',
   'birth_date_estimated',
   'birth_place',
   'death_date',
@@ -51,6 +52,7 @@ export function peopleToCsv(people: Person[]): string {
       p.email,
       p.facebook_url,
       p.birth_date ?? '',
+      p.birth_date_precision,
       p.birth_date_estimated ? 'true' : '',
       p.birth_place,
       p.death_date ?? '',
@@ -98,11 +100,12 @@ export function parsePeopleCsv(csv: string, treeId: string): ParsedImport['peopl
   return data.map((row) => {
     // '1990' / '1990-05' set the precision themselves; an explicit column can coarsen
     // a full date. Unparseable text passes through so the DB rejects it, as before.
-    const precisionCol = (row.death_date_precision ?? '').trim();
-    const death = parsePartialDate(
-      row.death_date ?? '',
-      isDatePrecision(precisionCol) ? precisionCol : undefined
-    );
+    const parse = (text: string | undefined, precision: string | undefined) => {
+      const p = (precision ?? '').trim();
+      return parsePartialDate(text ?? '', isDatePrecision(p) ? p : undefined);
+    };
+    const birth = parse(row.birth_date, row.birth_date_precision);
+    const death = parse(row.death_date, row.death_date_precision);
     return {
       id: UUID_RE.test(row.id ?? '') ? row.id : crypto.randomUUID(),
       tree_id: treeId,
@@ -115,7 +118,8 @@ export function parsePeopleCsv(csv: string, treeId: string): ParsedImport['peopl
       email: row.email ?? '',
       // invalid links are dropped rather than failing the whole import on the DB check
       facebook_url: normalizeFacebookUrl(row.facebook ?? '') ?? '',
-      birth_date: nul(row.birth_date ?? ''),
+      birth_date: birth === 'invalid' ? nul(row.birth_date ?? '') : (birth?.date ?? null),
+      birth_date_precision: birth === 'invalid' || !birth ? 'day' : birth.precision,
       birth_date_estimated:
         !!nul(row.birth_date ?? '') && (row.birth_date_estimated ?? '').toLowerCase() === 'true',
       birth_place: row.birth_place ?? '',

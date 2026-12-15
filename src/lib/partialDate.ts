@@ -1,7 +1,9 @@
 /**
- * Partial dates (death dates known only to the year or month) and estimated birth dates.
+ * Partial dates (birth and death dates known only to the year or month) and estimated
+ * birth dates.
  *
- * Storage (supabase/migrations/0014_partial_dates.sql): a real `date` normalized to the
+ * Storage (supabase/migrations/0014_partial_dates.sql, 0016_birth_date_precision.sql):
+ * a real `date` normalized to the
  * first day of the known period, plus a precision. 1990 → ('1990-01-01', 'year');
  * May 1990 → ('1990-05-01', 'month'). Display must always go through these helpers so
  * the made-up day/month never shows.
@@ -109,6 +111,28 @@ export function formatPartialDate(date: string, precision: DatePrecision): strin
 /** Any death date, even year-only, means deceased. */
 export function isDeceased(p: { readonly death_date: string | null }): boolean {
   return !!p.death_date;
+}
+
+const PRECISION_LENGTH: Record<DatePrecision, number> = { year: 4, month: 7, day: 10 };
+
+/**
+ * Was a born before b, as far as both precisions tell? true / false, or null when the
+ * dates are missing or share the coarser known period (1982 vs May 3, 1982). Two exact
+ * dates that are equal give false, as a plain string comparison would.
+ */
+export function bornBefore(
+  a: { readonly birth_date: string | null; readonly birth_date_precision: DatePrecision },
+  b: { readonly birth_date: string | null; readonly birth_date_precision: DatePrecision }
+): boolean | null {
+  if (!a.birth_date || !b.birth_date) return null;
+  const len = Math.min(
+    PRECISION_LENGTH[a.birth_date_precision],
+    PRECISION_LENGTH[b.birth_date_precision]
+  );
+  const x = a.birth_date.slice(0, len);
+  const y = b.birth_date.slice(0, len);
+  if (x === y) return len === PRECISION_LENGTH.day ? false : null;
+  return x < y;
 }
 
 /** Year shown on cards for a birth date: "1920", or "~1920" when it's a guess. */

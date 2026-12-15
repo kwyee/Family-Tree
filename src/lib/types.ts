@@ -21,7 +21,10 @@ export interface Person {
   email: string;
   /** canonical https://www.facebook.com/... profile link (src/lib/social.ts), '' = none */
   facebook_url: string;
+  /** normalized to the 1st of the known period */
   birth_date: string | null;
+  /** how much of birth_date is known (src/lib/partialDate.ts) */
+  birth_date_precision: DatePrecision;
   /** birth date is a guess; cards show "~1920" (src/lib/partialDate.ts) */
   birth_date_estimated: boolean;
   birth_place: string;
