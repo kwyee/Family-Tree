@@ -51,9 +51,29 @@ describe('folds', () => {
     expect(canFold(g, 'loner')).toBe(false);
   });
 
+  it('canFold and sanitizeFolds count only who the viewer\'s line leaves hidden', () => {
+    // a → b → c: viewing as c, collapsing a would hide no one.
+    const line = buildFamilyGraph(
+      ['a', 'b', 'c'].map(person),
+      [rel('parent', 'a', 'b'), rel('parent', 'b', 'c')]
+    );
+    expect(canFold(line, 'a', 'c')).toBe(false);
+    expect(canFold(line, 'a')).toBe(true);
+    expect(canFold(line, 'b', 'c')).toBe(true); // a still folds away above b
+    expect([...sanitizeFolds(line, ['a'], 'c')]).toEqual([]);
+    expect([...sanitizeFolds(line, ['a'])]).toEqual(['a']);
+  });
+
   it('addFold drops folds whose owner the new fold hides', () => {
     expect([...addFold(g, new Set(['dad']), 'me')]).toEqual(['me']);
     expect([...addFold(g, new Set(['loner']), 'me')].sort()).toEqual(['loner', 'me']);
+  });
+
+  it('keeps a fold whose owner sits on the viewer\'s line', () => {
+    // Viewing as kid, collapsing gf keeps gf → dad → me → kid, so dad's fold survives.
+    expect([...foldSet(g, 'gf', 'kid')].sort()).toEqual(['bro', 'wife']);
+    expect([...addFold(g, new Set(['dad']), 'gf', 'kid')].sort()).toEqual(['dad', 'gf']);
+    expect([...addFold(g, new Set(['dad']), 'gf')]).toEqual(['gf']);
   });
 
   it('sanitizeFolds drops unknown, unfoldable and already-hidden owners', () => {

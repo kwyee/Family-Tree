@@ -32,16 +32,23 @@ export function serializeFolds(ids: Iterable<string>): string {
   return JSON.stringify({ v: STORAGE_VERSION, ids: [...ids] });
 }
 
-/** Everyone a fold on `id` hides, both directions, as seen by `viewer`. */
+/**
+ * Everyone a fold on `id` hides, both directions, as seen by `viewer`; the
+ * viewer's own line through the fold stays visible.
+ */
 export function foldSet(g: FamilyGraph, id: string, viewer: string | null = null): Set<string> {
   const out = foldUpSet(g, id, viewer);
-  foldDownSet(g, id).forEach((n) => out.add(n));
+  foldDownSet(g, id, viewer).forEach((n) => out.add(n));
   return out;
 }
 
-/** Whether collapsing `id` would hide anyone (if not, the card shows no Collapse). */
-export function canFold(g: FamilyGraph, id: string): boolean {
-  return (g.parentsOf.get(id)?.length ?? 0) > 0 || (g.childrenOf.get(id)?.length ?? 0) > 0;
+/**
+ * Whether collapsing `id` would hide anyone, as seen by `viewer` (whose line
+ * a fold never hides). If not, the card shows no Collapse.
+ */
+export function canFold(g: FamilyGraph, id: string, viewer: string | null = null): boolean {
+  if (!(g.parentsOf.get(id)?.length ?? 0) && !(g.childrenOf.get(id)?.length ?? 0)) return false;
+  return foldDownSet(g, id, viewer).size > 0 || foldUpSet(g, id, viewer).size > 0;
 }
 
 /**
@@ -62,7 +69,7 @@ export function addFold(
 
 /**
  * Cleans folds read from storage against the current tree: drops people who
- * are gone or can't be folded, then replays them in order with addFold so the
+ * are gone or whose fold would hide no one from where `viewer` stands, then replays them in order with addFold so the
  * no-mutual-hiding rule holds.
  */
 export function sanitizeFolds(
@@ -72,7 +79,7 @@ export function sanitizeFolds(
 ): Set<string> {
   let out = new Set<string>();
   for (const id of ids) {
-    if (!canFold(g, id) || out.has(id)) continue;
+    if (!canFold(g, id, viewer) || out.has(id)) continue;
     // Skip a fold whose owner an earlier fold already hides.
     if ([...out].some((f) => foldSet(g, f, viewer).has(id))) continue;
     out = addFold(g, out, id, viewer);

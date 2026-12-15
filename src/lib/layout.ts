@@ -52,6 +52,10 @@ export interface FamilyGraph {
   readonly parentsOf: ReadonlyMap<string, readonly string[]>;
   readonly childrenOf: ReadonlyMap<string, readonly string[]>;
   readonly spousesOf: ReadonlyMap<string, readonly string[]>;
+  /** people recorded as male; breaks ties toward the father's side (see viewerChain) */
+  readonly males?: ReadonlySet<string>;
+  /** pairKey of every partnership that ended (divorce, separation) */
+  readonly endedPairs?: ReadonlySet<string>;
 }
 
 export function buildFamilyGraph(
@@ -62,6 +66,7 @@ export function buildFamilyGraph(
   const parentsOf = new Map<string, string[]>();
   const childrenOf = new Map<string, string[]>();
   const spousesOf = new Map<string, string[]>();
+  const endedPairs = new Set<string>();
   const push = (m: Map<string, string[]>, k: string, v: string): void => {
     m.set(k, [...(m.get(k) ?? []), v]);
   };
@@ -73,9 +78,11 @@ export function buildFamilyGraph(
     } else {
       push(spousesOf, r.person_a, r.person_b);
       push(spousesOf, r.person_b, r.person_a);
+      if (r.ended) endedPairs.add(pairKey(r.person_a, r.person_b));
     }
   }
-  return { parentsOf, childrenOf, spousesOf };
+  const males = new Set(people.filter((p) => p.gender === 'male').map((p) => p.id));
+  return { parentsOf, childrenOf, spousesOf, males, endedPairs };
 }
 
 const neighbours = (g: FamilyGraph, id: string): string[] => [
@@ -100,10 +107,150 @@ function descendantsWithSpouses(g: FamilyGraph, roots: Iterable<string>): Set<st
   return out;
 }
 
-/** Descendants (and their spouses) hidden when `id` is collapsed downward. */
-export function foldDownSet(g: FamilyGraph, id: string): Set<string> {
+/** Smallest-first queue; equal keys come out in the order they went in. */
+class MinHeap<T> {
+  private items: { key: readonly number[]; seq: number; value: T }[] = [];
+  private seq = 0;
+  get size(): number {
+    return this.items.length;
+  }
+  private before(i: number, j: number): boolean {
+    const a = this.items[i]!;
+    const b = this.items[j]!;
+    for (let k = 0; k < a.key.length; k++) {
+      if (a.key[k] !== b.key[k]) return a.key[k]! < b.key[k]!;
+    }
+    return a.seq < b.seq;
+  }
+  private swap(i: number, j: number): void {
+    [this.items[i], this.items[j]] = [this.items[j]!, this.items[i]!];
+  }
+  push(key: readonly number[], value: T): void {
+    this.items.push({ key, seq: this.seq++, value });
+    for (let i = this.items.length - 1; i > 0; ) {
+      const up = (i - 1) >> 1;
+      if (!this.before(i, up)) break;
+      this.swap(i, up);
+      i = up;
+    }
+  }
+  pop(): T | undefined {
+    const top = this.items[0];
+    const last = this.items.pop();
+    if (!top || !last || this.items.length === 0) return top?.value;
+    this.items[0] = last;
+    for (let i = 0; ; ) {
+      const [l, r] = [2 * i + 1, 2 * i + 2];
+      let best = i;
+      if (l < this.items.length && this.before(l, best)) best = l;
+      if (r < this.items.length && this.before(r, best)) best = r;
+      if (best === i) break;
+      this.swap(i, best);
+      i = best;
+    }
+    return top.value;
+  }
+}
+
+/**
+ * The people a fold must leave visible so the viewer's line is never cut,
+ * out of those in `hidden`:
+ * - the path from the fold's owner to `viewer` that crosses the fewest hidden
+ *   people (then the fewest spouse links, then the fewest steps); equal paths
+ *   go through the father;
+ * - both parents of every child on that path, so ancestors show as couples;
+ * - the viewer's current spouses (not ex-spouses or ended partnerships).
+ * Empty when there's no viewer, or none of these is hidden.
+ */
+export function viewerChain(
+  g: FamilyGraph,
+  owner: string,
+  viewer: string | null | undefined,
+  hidden: ReadonlySet<string>
+): Set<string> {
+  if (!viewer || hidden.size === 0) return new Set();
+  const keep = new Set<string>();
+  const finish = (): Set<string> => {
+    for (const s of g.spousesOf.get(viewer) ?? []) {
+      if (!g.endedPairs?.has(pairKey(viewer, s))) keep.add(s);
+    }
+    keep.delete(owner); // never part of its own fold
+    return new Set([...keep].filter((n) => hidden.has(n)));
+  };
+
+  // Quick check: if the viewer is reachable without crossing anyone hidden,
+  // the fold doesn't cut their line (the common case for most cards).
+  if (!hidden.has(viewer)) {
+    const seen = new Set([owner]);
+    const stack = [owner];
+    while (stack.length && !seen.has(viewer)) {
+      for (const m of neighbours(g, stack.pop()!)) {
+        if (seen.has(m) || hidden.has(m)) continue;
+        seen.add(m);
+        stack.push(m);
+      }
+    }
+    if (seen.has(viewer)) return finish();
+  }
+
+  type Cost = readonly [number, number, number]; // hidden crossed, spouse links, steps
+  const less = (a: Cost, b: Cost): boolean =>
+    a[0] !== b[0] ? a[0] < b[0] : a[1] !== b[1] ? a[1] < b[1] : a[2] < b[2];
+  const fatherFirst = (ids: readonly string[]): string[] =>
+    [...ids].sort((a, b) => Number(g.males?.has(b) ?? false) - Number(g.males?.has(a) ?? false));
+
+  // Dijkstra; the queue breaks ties by insertion order, so fathers go first.
+  const cost = new Map<string, Cost>([[owner, [0, 0, 0]]]);
+  const prev = new Map<string, string>();
+  const done = new Set<string>();
+  const open = new MinHeap<string>();
+  open.push([0, 0, 0], owner);
+  while (open.size) {
+    const n = open.pop()!;
+    if (done.has(n)) continue;
+    done.add(n);
+    if (n === viewer) break;
+    const c = cost.get(n)!;
+    const steps: [string, boolean][] = [
+      ...fatherFirst(g.parentsOf.get(n) ?? []).map((m): [string, boolean] => [m, false]),
+      ...(g.childrenOf.get(n) ?? []).map((m): [string, boolean] => [m, false]),
+      ...(g.spousesOf.get(n) ?? []).map((m): [string, boolean] => [m, true]),
+    ];
+    for (const [m, spouse] of steps) {
+      if (done.has(m)) continue;
+      const next: Cost = [c[0] + (hidden.has(m) ? 1 : 0), c[1] + (spouse ? 1 : 0), c[2] + 1];
+      const cur = cost.get(m);
+      if (cur && !less(next, cur)) continue;
+      cost.set(m, next);
+      prev.set(m, n);
+      open.push(next, m);
+    }
+  }
+  if (!done.has(viewer)) return finish(); // not connected to the owner at all
+
+  const path = [viewer];
+  for (let n = viewer; prev.has(n); ) {
+    n = prev.get(n)!;
+    path.push(n);
+  }
+  path.forEach((n) => keep.add(n));
+  for (let i = 0; i + 1 < path.length; i++) {
+    const [a, b] = [path[i]!, path[i + 1]!];
+    // On a parent–child link, bring the child's other parent along too.
+    const child = g.parentsOf.get(a)?.includes(b) ? a : g.parentsOf.get(b)?.includes(a) ? b : null;
+    if (child) for (const par of g.parentsOf.get(child) ?? []) keep.add(par);
+  }
+  return finish();
+}
+
+/**
+ * Descendants (and their spouses) hidden when `id` is collapsed downward,
+ * except the line down to `viewer` (see viewerChain).
+ */
+export function foldDownSet(g: FamilyGraph, id: string, viewer?: string | null): Set<string> {
   const out = descendantsWithSpouses(g, [id]);
   out.delete(id);
+  for (const n of viewerChain(g, id, viewer, out)) out.delete(n);
   return out;
 }
 
@@ -121,6 +268,7 @@ export function foldDownSet(g: FamilyGraph, id: string): Set<string> {
  *   and the piece holding `viewer` (whoever is looking) stay; other pieces,
  *   like an aunt's in-laws, fold too. With no viewer in view, the largest
  *   piece stands in for the rest of the tree.
+ * - Viewer's line: the chain from p to the viewer stays (see viewerChain).
  */
 export function foldUpSet(g: FamilyGraph, p: string, viewer?: string | null): Set<string> {
   const ancestors = new Set<string>();
@@ -187,6 +335,10 @@ export function foldUpSet(g: FamilyGraph, p: string, viewer?: string | null): Se
     if (piece.has(p) || piece === anchor) continue;
     piece.forEach((n) => folded.add(n));
   }
+
+  // Viewer's line: never fold away the path from p to whoever is looking.
+  // Applied last, without re-running the rules above, so it adds only that.
+  for (const n of viewerChain(g, p, viewer, folded)) folded.delete(n);
   return folded;
 }
 
@@ -201,7 +353,8 @@ export function computeLayout(
   relationships: Relationship[],
   collapsed: ReadonlySet<string>,
   foldedUp: ReadonlySet<string> = new Set(),
-  /** whose view this is; anchors which side of a split fold stays (see foldUpSet) */
+  /** whose view this is: their line never folds (see viewerChain), and it anchors
+   *  which side of a split fold stays (see foldUpSet) */
   viewer: string | null = null
 ): LayoutResult {
   const ids = people.map((p) => p.id);
@@ -225,7 +378,11 @@ export function computeLayout(
     }
   }
 
-  const graph: FamilyGraph = { parentsOf, childrenOf, spousesOf };
+  const males = new Set(people.filter((p) => p.gender === 'male').map((p) => p.id));
+  const endedPairs = new Set(
+    [...spouseRel].filter(([, r]) => r.ended).map(([key]) => key)
+  );
+  const graph: FamilyGraph = { parentsOf, childrenOf, spousesOf, males, endedPairs };
   const hiddenBy = new Map<string, Set<string>>();
   const addHidden = (owner: string, set: ReadonlySet<string>): void => {
     const cur = hiddenBy.get(owner) ?? new Set<string>();
@@ -237,7 +394,7 @@ export function computeLayout(
   // even inside another downward collapse, so its Expand control is reachable.
   const hidden = new Set<string>();
   for (const root of collapsed) {
-    const set = foldDownSet(graph, root);
+    const set = foldDownSet(graph, root, viewer);
     addHidden(root, set);
     set.forEach((n) => hidden.add(n));
   }
