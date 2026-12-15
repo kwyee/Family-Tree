@@ -16,8 +16,8 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 - Supabase project "Family Tree" (ref ayfxbfwdiaxlbodignzg, us-east-1), linked; schema
   changes ship with `supabase db push --remote` (dry-run first with `--dry-run`); see
   Database migrations below
-- Vercel project kensoft/family-tree, prod URL https://family-tree-beta-five.vercel.app;
-  env vars NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (publishable key) set for
+- Vercel project kensoft/family-tree, prod URL https://family-tree.kensoft.ca (Cloudflare DNS);
+  https://family-tree-beta-five.vercel.app still serves prod (keepalive.yml calls it); env vars NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (publishable key) set for
   all environments. Never set NEXT_PUBLIC_ENABLE_DEV_LOGIN in Vercel. ANTHROPIC_API_KEY
   not set; the AI short-bio button is hidden unless NEXT_PUBLIC_ENABLE_AI_SUMMARY=true
 - `/api/stats` is the ONLY route reachable without sign-in (exempted in src/middleware.ts);
@@ -34,8 +34,9 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 - kensoft.ca DNS is on Cloudflare: DKIM TXT 20261215033226pm._domainkey, Return-Path CNAME
   pm-bounces -> pm.mtasv.net (DNS only, never proxied), DMARC p=none. Cloudflare Email
   Routing handles inbound mail. Supabase email rate limit: Auth > Rate Limits (30/h)
-- Supabase Auth URL config: Site URL = prod URL; redirects = prod /auth/callback and
-  https://family-tree-*-kensoft.vercel.app/**
+- Supabase Auth URL config: Site URL = prod URL; redirects = /auth/callback on both prod
+  hostnames and https://family-tree-*-kensoft.vercel.app/**. A host missing from the list
+  falls back to Site URL as `/?code=…`, which `/` ignores: sign-in silently fails
 
 ## Database migrations
 - One shared local stack: every worktree under .claude/worktrees/ uses the same Docker
