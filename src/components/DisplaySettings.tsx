@@ -11,7 +11,12 @@ const OPTIONS: { key: keyof Omit<Profile, 'user_id'>; label: string; hint: strin
   {
     key: 'use_cantonese',
     label: 'Cantonese honorifics 廣東話稱謂',
-    hint: '阿爺 · 阿嫲 · 阿公 · 阿婆 · 舅父 — with jyutping and a Cantonese voice',
+    hint: '嫲嫲 · 舅父 · 姑媽 · 大佬 · 細妹 — with jyutping and a Cantonese voice',
+  },
+  {
+    key: 'short_titles',
+    label: 'Short titles 簡稱',
+    hint: '舅舅 · 姨丈 · 表哥 instead of 大舅 · 大姨丈 · 舅表哥 — follows Mandarin or Cantonese; hover for the full title',
   },
   {
     key: 'show_cousin_removed',
@@ -46,7 +51,7 @@ export function DisplaySettings() {
       if (data) {
         const rest = { ...data } as Partial<Profile>;
         delete rest.user_id;
-        setProfile(rest as Omit<Profile, 'user_id'>);
+        setProfile({ ...DEFAULT_PROFILE, ...rest });
       }
       setLoaded(true);
     })();

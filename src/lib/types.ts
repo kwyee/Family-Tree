@@ -100,6 +100,8 @@ export interface Profile {
   show_cousin_removed: boolean;
   /** use Cantonese (广东话) kinship terms with jyutping romanization */
   use_cantonese: boolean;
+  /** everyday short titles (舅舅, 表哥) instead of full terms (大舅, 舅表哥) */
+  short_titles: boolean;
 }
 
 export const DEFAULT_PROFILE: Omit<Profile, 'user_id'> = {
@@ -108,6 +110,7 @@ export const DEFAULT_PROFILE: Omit<Profile, 'user_id'> = {
   show_simplified: false,
   show_cousin_removed: true,
   use_cantonese: false,
+  short_titles: true,
 };
 
 export function displayName(p: Person): string {

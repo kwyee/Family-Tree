@@ -11,24 +11,36 @@ export interface HonorificDisplay {
   speak: string;
   /** stable key for recordings, always the simplified form */
   termKey: string;
+  /** for a short title, the full term(s) it stands for, e.g. "舅表哥 jiù biǎo gē"; else null */
+  full: string | null;
 }
 
-export function formatHonorific(
-  h: Honorific,
-  profile: Pick<Profile, 'show_pinyin' | 'show_traditional' | 'show_simplified'>
-): HonorificDisplay {
+type ScriptPrefs = Pick<Profile, 'show_pinyin' | 'show_traditional' | 'show_simplified'>;
+
+function hanziLine(h: Honorific, profile: ScriptPrefs): string {
   const parts: string[] = [];
   if (profile.show_traditional) parts.push(h.traditional);
   if (profile.show_simplified && h.simplified !== (profile.show_traditional ? h.traditional : ''))
     parts.push(h.simplified);
   const unique = [...new Set(parts)];
   // If neither script is enabled, still show one so the honorific isn't invisible.
-  const hanzi = unique.length ? unique.join(' · ') : h.traditional;
+  return unique.length ? unique.join(' · ') : h.traditional;
+}
+
+export function formatHonorific(h: Honorific, profile: ScriptPrefs): HonorificDisplay {
+  const full = h.full?.length
+    ? h.full
+        .map((f) =>
+          [hanziLine(f, profile), profile.show_pinyin ? f.pinyin : ''].filter(Boolean).join(' ')
+        )
+        .join(' / ')
+    : null;
   return {
-    hanzi,
+    hanzi: hanziLine(h, profile),
     pinyin: profile.show_pinyin ? h.pinyin : '',
     speak: h.traditional,
     termKey: h.simplified,
+    full,
   };
 }
 

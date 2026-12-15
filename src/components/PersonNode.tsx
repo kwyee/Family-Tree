@@ -182,7 +182,12 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
             <div className="mt-0.5 leading-tight">
               {/* keep-all: wrap only at the spaces around "·", never mid-term;
                   wrap-anywhere still breaks a single term too wide for the card. */}
-              <span className="break-keep wrap-anywhere text-base font-medium text-rose-700">{h.hanzi}</span>
+              <span
+                className="break-keep wrap-anywhere text-base font-medium text-rose-700"
+                title={h.full ? `Full title: ${h.full}` : undefined}
+              >
+                {h.hanzi}
+              </span>
               {!compact && h.pinyin && (
                 <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
               )}
