@@ -2,7 +2,9 @@ import { describe, it, expect } from 'vitest';
 import {
   buildFamilyGraph,
   computeLayout,
+  foldDownSet,
   foldUpSet,
+  viewerChain,
   NODE_W,
   COUPLE_GAP,
   LABELLED_GAP,
@@ -219,18 +221,86 @@ describe('fold up splitting the tree', () => {
   ];
   const g2 = buildFamilyGraph(ps, rs);
 
-  it('keeps the viewer\'s side when a leaf folds away its own family', () => {
-    expect([...foldUpSet(g2, 'sze', 'ming')].sort()).toEqual(['chau', 'shu']);
+  it('keeps the line to a viewer on the far side, so the fold bridges instead of stranding', () => {
+    // sze → chau → shu → wah → ming: everyone the fold hid is on that line.
+    expect([...foldUpSet(g2, 'sze', 'ming')].sort()).toEqual([]);
   });
 
   it('without a viewer, keeps the largest piece as the rest of the tree', () => {
     expect([...foldUpSet(g2, 'sze')].sort()).toEqual(['chau', 'shu']);
   });
 
-  it('folds the rest when the viewer is inside the folded family', () => {
-    // Viewer chau is folded away, so no piece is anchored by them and
-    // the largest remaining piece (the Chens) stays.
-    expect([...foldUpSet(g2, 'sze', 'chau')].sort()).toEqual(['chau', 'shu']);
+  it('keeps a viewer inside the folded family and folds the rest', () => {
+    // Viewer chau stays as sze's line; the largest other piece (the Chens) stays too.
+    expect([...foldUpSet(g2, 'sze', 'chau')].sort()).toEqual(['shu']);
+  });
+});
+
+describe('folds keep the viewer\'s line', () => {
+  const sorted = (s: Set<string>): string[] => [...s].sort();
+  const base = buildFamilyGraph(people, rels);
+
+  it('collapsing an ancestor keeps the line down to the viewer, with both parents', () => {
+    // gf → dad → me; mom comes along as me's other parent.
+    expect(sorted(foldDownSet(base, 'gf', 'me'))).toEqual(['bro', 'cousin', 'uncle']);
+    expect(sorted(foldDownSet(base, 'gf'))).toEqual(
+      ['bro', 'cousin', 'dad', 'me', 'mom', 'uncle']
+    );
+  });
+
+  it('folding up keeps the line across to a cousin, grandparents as a couple', () => {
+    // me → dad → gf → uncle → cousin, plus mom and gm as the other parents.
+    expect(sorted(foldUpSet(base, 'me', 'cousin'))).toEqual(['bro']);
+  });
+
+  it('changes nothing when the viewer is outside the fold', () => {
+    // gf reaches dad without crossing anyone dad's collapse hides.
+    expect(sorted(foldDownSet(base, 'dad', 'gf'))).toEqual(['bro', 'me']);
+    expect(viewerChain(base, 'gf', 'gf', new Set(['dad']))).toEqual(new Set());
+  });
+
+  it('computeLayout shows the line and counts only who is really hidden', () => {
+    const { hidden, hiddenBy } = computeLayout(people, rels, new Set(['gf']), new Set(['gf']), 'me');
+    for (const id of ['dad', 'mom', 'me']) expect(hidden.has(id), id).toBe(false);
+    expect(sorted(hiddenBy.get('gf') ?? new Set())).toEqual(['bro', 'cousin', 'uncle']);
+  });
+
+  it('keeps the viewer\'s current spouse but not an ex', () => {
+    const ps = [...people, person('wife', '1991-01-01'), person('ex', '1989-01-01')];
+    const rs = [...rels, rel('marriage', 'me', 'wife'), rel('marriage', 'me', 'ex', true)];
+    const g4 = buildFamilyGraph(ps, rs);
+    expect(sorted(foldDownSet(g4, 'gf', 'me'))).toEqual(['bro', 'cousin', 'ex', 'uncle']);
+    const { hidden } = computeLayout(ps, rs, new Set(['gf']), new Set(['gf']), 'me');
+    expect(hidden.has('wife')).toBe(false);
+    expect(hidden.has('ex')).toBe(true);
+  });
+
+  it('breaks a tie between equal lines toward the father\'s side', () => {
+    // Double cousin dc: dad's sister aunt married mom's brother muncle.
+    const female = (id: string): Person => ({ ...person(id, '1950-01-01'), gender: 'female' });
+    const male = (id: string): Person => person(id, '1950-01-01');
+    // mom listed before dad, so the tie isn't won by record order.
+    const ps = [
+      male('gf'), female('gm'), male('mgf'), female('mgm'), female('mom'), male('dad'),
+      female('aunt'), male('muncle'), male('me'), male('dc'),
+    ];
+    const rs = [
+      rel('marriage', 'gf', 'gm'),
+      rel('marriage', 'mgf', 'mgm'),
+      ...['dad', 'aunt'].flatMap((c) => [rel('parent', 'gf', c), rel('parent', 'gm', c)]),
+      ...['mom', 'muncle'].flatMap((c) => [rel('parent', 'mgm', c), rel('parent', 'mgf', c)]),
+      rel('marriage', 'dad', 'mom'),
+      rel('parent', 'mom', 'me'),
+      rel('parent', 'dad', 'me'),
+      rel('marriage', 'aunt', 'muncle'),
+      rel('parent', 'muncle', 'dc'),
+      rel('parent', 'aunt', 'dc'),
+    ];
+    const g3 = buildFamilyGraph(ps, rs);
+    // me → dad → gf → aunt → dc; mom's parents stay folded.
+    expect(sorted(viewerChain(g3, 'me', 'dc', new Set(ps.map((p) => p.id))))).toEqual(
+      ['aunt', 'dad', 'dc', 'gf', 'gm', 'mom', 'muncle']
+    );
   });
 });
 

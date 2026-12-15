@@ -302,6 +302,12 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     [familyGraph, collapsed, perspectiveId]
   );
 
+  // Cards whose fold would hide someone, given the perspective's protected line.
+  const foldable = useMemo(
+    () => new Set(visiblePeople.filter((p) => canFold(familyGraph, p.id, perspectiveId)).map((p) => p.id)),
+    [visiblePeople, familyGraph, perspectiveId]
+  );
+
   const layout = useMemo(
     () => computeLayout(visiblePeople, visibleRels, activeFolds, activeFolds, perspectiveId),
     [visiblePeople, visibleRels, activeFolds, perspectiveId]
@@ -385,7 +391,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             honorific: h ? formatHonorific(h, profile) : null,
             english: profile.show_cousin_removed ? (english.get(p.id) ?? null) : null,
             isMe: p.id === perspectiveId,
-            canCollapse: canFold(familyGraph, p.id),
+            canCollapse: foldable.has(p.id),
             isCollapsed: activeFolds.has(p.id),
             hiddenCount: activeFolds.has(p.id) ? (layout.hiddenBy.get(p.id)?.size ?? 0) : 0,
             recordingPath: h ? (latestRecordings.get(`term:${h.simplified}`) ?? null) : null,
@@ -398,7 +404,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           selected: selection?.kind === 'person' && selection.id === p.id,
         };
       });
-  }, [visiblePeople, familyGraph, layout, honorifics, english, profile, perspectiveId, activeFolds, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
+  }, [visiblePeople, layout, honorifics, english, profile, perspectiveId, activeFolds, foldable, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
 
   const edges: Edge[] = useMemo(
     () => buildEdges(visiblePeople, visibleRels, layout),
