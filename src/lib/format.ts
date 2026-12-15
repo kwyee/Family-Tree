@@ -3,7 +3,7 @@ import type { Person, Profile } from './types';
 import { birthYearLabel } from './partialDate';
 
 export interface HonorificDisplay {
-  /** Chinese line, e.g. "外婆" or "外婆 · 外婆" when both scripts differ */
+  /** Chinese line in the chosen script, e.g. "舅媽" or "舅妈" */
   hanzi: string;
   /** pinyin line (empty if disabled) */
   pinyin: string;
@@ -17,14 +17,19 @@ export interface HonorificDisplay {
 
 type ScriptPrefs = Pick<Profile, 'show_pinyin' | 'show_traditional' | 'show_simplified'>;
 
+export type Script = 'traditional' | 'simplified';
+
+/**
+ * The one script to show. Settings write exactly one of the two flags, but
+ * profiles saved before that rule may have both or neither set (no migration,
+ * by decision): those read as Traditional, the default.
+ */
+export function scriptOf(profile: Pick<Profile, 'show_traditional' | 'show_simplified'>): Script {
+  return profile.show_simplified && !profile.show_traditional ? 'simplified' : 'traditional';
+}
+
 function hanziLine(h: Honorific, profile: ScriptPrefs): string {
-  const parts: string[] = [];
-  if (profile.show_traditional) parts.push(h.traditional);
-  if (profile.show_simplified && h.simplified !== (profile.show_traditional ? h.traditional : ''))
-    parts.push(h.simplified);
-  const unique = [...new Set(parts)];
-  // If neither script is enabled, still show one so the honorific isn't invisible.
-  return unique.length ? unique.join(' · ') : h.traditional;
+  return scriptOf(profile) === 'simplified' ? h.simplified : h.traditional;
 }
 
 export function formatHonorific(h: Honorific, profile: ScriptPrefs): HonorificDisplay {

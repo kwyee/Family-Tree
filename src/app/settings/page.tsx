@@ -13,7 +13,7 @@ export default function SettingsPage() {
       </header>
       <p className="text-sm text-stone-600 mb-6">
         Personal to you: choose how relative names and honorifics are shown, in
-        every family tree you belong to. Any combination works.
+        every family tree you belong to.
       </p>
       <DisplaySettings />
       <p className="mt-8 text-xs text-stone-500">
