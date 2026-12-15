@@ -39,11 +39,14 @@ export function buildSearchIndex(
     }
     for (const f of hanziForms(p.name_zh)) hay.add(f);
     for (const f of pinyinForms(p.name_zh)) hay.add(f);
-    for (const h of honorifics.get(p.id) ?? []) {
-      hay.add(h.simplified);
-      hay.add(h.traditional);
-      hay.add(strip(h.pinyin));
-      hay.add(strip(pinyin(h.simplified, { toneType: 'none' })));
+    for (const shown of honorifics.get(p.id) ?? []) {
+      // a short title is also findable by the full term it stands for
+      for (const h of [shown, ...(shown.full ?? [])]) {
+        hay.add(h.simplified);
+        hay.add(h.traditional);
+        hay.add(strip(h.pinyin));
+        hay.add(strip(pinyin(h.simplified, { toneType: 'none' })));
+      }
     }
     const en = english?.get(p.id);
     if (en) hay.add(strip(en));

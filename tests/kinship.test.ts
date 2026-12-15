@@ -1,6 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { buildGraph } from '../src/lib/kinship/graph';
-import { computeHonorifics, fillHonorificForms } from '../src/lib/kinship/honorific';
+import {
+  computeHonorifics,
+  fillHonorificForms,
+  shortenHonorifics,
+  applyHonorificOverride,
+  toHonorific,
+} from '../src/lib/kinship/honorific';
+import { MANDARIN_SHORT, CANTONESE_SHORT } from '../src/lib/kinship/short';
+import { formatHonorific } from '../src/lib/format';
 import { englishKinship } from '../src/lib/kinship/english';
 import type { Person, Relationship } from '../src/lib/types';
 
@@ -249,5 +257,102 @@ describe('English kinship phrasing', () => {
   it('multi-hop affinal chains compose', () => {
     expect(en('dadWife2')).toBe("father's wife");
     expect(en('auntPhusbDad')).toBe("aunt's husband's father");
+  });
+});
+
+describe('short titles (follow the Off the Great Wall trees per language)', () => {
+  const short = (target: string, cantonese = false) =>
+    shortenHonorifics(computeHonorifics(g, 'me', target, undefined, cantonese), cantonese);
+  const zhShort = (target: string) => short(target).map((h) => h.simplified);
+  const hkShort = (target: string) => short(target, true).map((h) => h.traditional);
+
+  it('Mandarin drops 大/小 prefixes and uses everyday words', () => {
+    expect(zhShort('uncleM')).toEqual(['舅舅']); // 大舅
+    expect(zhShort('uncleMwife')).toEqual(['舅母']); // 大舅妈
+    expect(zhShort('auntM')).toEqual(['阿姨']); // 小姨
+    expect(zhShort('auntP')).toEqual(['姑姑']); // 小姑
+    expect(zhShort('uncleP')).toEqual(['伯伯']); // 伯父
+    expect(zhShort('gfM')).toEqual(['公公']); // 外公
+    expect(zhShort('cousinM')).toEqual(['表妹']); // 姨妹
+    expect(zhShort('cousinP')).toEqual(['堂兄']); // 堂哥
+  });
+
+  it('Cantonese uses its own colloquial words', () => {
+    expect(hkShort('gfP')).toEqual(['爺爺']); // 阿爺
+    expect(hkShort('gmP')).toEqual(['嫲嫲']); // 阿嫲
+    expect(hkShort('gfM')).toEqual(['公公']); // 阿公
+    expect(hkShort('ggfP')).toEqual(['太爺']); // 太公
+    expect(hkShort('uncleP')).toEqual(['伯父']); // 伯伯 — the opposite way from Mandarin
+    expect(hkShort('uncleM')).toEqual(['舅父']); // unchanged
+    expect(hkShort('uncleMwife')).toEqual(['舅母']); // 大舅妈
+    expect(hkShort('wifeMom')).toEqual(['外母']); // 岳母
+    expect(hkShort('cousinM')).toEqual(['表妹']); // 姨妹
+  });
+
+  it("dad's sister's children: 姑表哥 in Mandarin, 表哥 in Cantonese", () => {
+    const people2 = [
+      person('me', 'male', '1990-01-01'),
+      person('dad', 'male', '1960-01-01'),
+      person('gf', 'male', '1930-01-01'),
+      person('aunt', 'female', '1958-01-01'),
+      person('cousin', 'male', '1985-01-01'),
+    ];
+    const g2 = buildGraph(people2, [
+      rel('parent', 'dad', 'me'),
+      rel('parent', 'gf', 'dad'),
+      rel('parent', 'gf', 'aunt'),
+      rel('parent', 'aunt', 'cousin'),
+    ]);
+    const s = (cantonese: boolean) =>
+      shortenHonorifics(computeHonorifics(g2, 'me', 'cousin', undefined, cantonese), cantonese);
+    expect(s(false).map((h) => h.simplified)).toEqual(['姑表哥']);
+    expect(s(false)[0]?.full).toBeUndefined();
+    expect(s(true).map((h) => h.simplified)).toEqual(['表哥']);
+    expect(s(true)[0]?.full?.map((f) => f.simplified)).toEqual(['姑表哥']);
+  });
+
+  it('keeps the full term, romanized in the right language', () => {
+    const [m] = short('uncleM');
+    expect(m?.full?.map((f) => f.simplified)).toEqual(['大舅']);
+    expect(m?.pinyin.replace(/\s/g, '')).toBe('jiùjiu');
+    const [c] = short('uncleP', true);
+    expect(c?.pinyin).toBe('baak3 fu6'); // jyutping for 伯父
+    expect(c?.full?.[0]?.traditional).toBe('伯伯');
+  });
+
+  it('terms that shorten to the same word merge, listing both full terms', () => {
+    const merged = shortenHonorifics([toHonorific('大舅'), toHonorific('小舅')], false);
+    expect(merged.map((h) => h.simplified)).toEqual(['舅舅']);
+    expect(merged[0]?.full?.map((f) => f.simplified)).toEqual(['大舅', '小舅']);
+    const display = formatHonorific(merged[0]!, {
+      show_traditional: true,
+      show_simplified: false,
+      show_pinyin: false,
+    });
+    expect(display.full).toBe('大舅 / 小舅');
+  });
+
+  it('a term that is already short is left alone', () => {
+    const [h] = shortenHonorifics([toHonorific('叔叔')], false);
+    expect(h?.simplified).toBe('叔叔');
+    expect(h?.full).toBeUndefined();
+  });
+
+  it("family overrides stay keyed by the full term", () => {
+    const [h] = short('uncleM');
+    const custom = { simplified: '大舅父', traditional: '大舅父', pinyin: 'dà jiù fù', jyutping: '' };
+    const shown = applyHonorificOverride(h!, custom, false);
+    expect(shown.origKey).toBe('大舅');
+    expect(shown.simplified).toBe('大舅父');
+    expect(applyHonorificOverride(h!, undefined, false).origKey).toBe('大舅');
+  });
+
+  it('tables never map a term to itself or to nothing', () => {
+    for (const table of [MANDARIN_SHORT, CANTONESE_SHORT]) {
+      for (const [from, to] of Object.entries(table)) {
+        expect(to).not.toBe('');
+        expect(to).not.toBe(from);
+      }
+    }
   });
 });

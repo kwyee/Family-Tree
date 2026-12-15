@@ -247,7 +247,12 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
             return (
               <div key={h.origKey} className="py-0.5">
                 <div className="flex items-center gap-2">
-                  <span className="text-xl font-semibold text-rose-700">{d.hanzi}</span>
+                  <span
+                    className="text-xl font-semibold text-rose-700"
+                    title={d.full ? `Full title: ${d.full}` : undefined}
+                  >
+                    {d.hanzi}
+                  </span>
                   {d.pinyin && <span className="text-rose-500">{d.pinyin}</span>}
                   <AudioButton
                     text={d.speak}

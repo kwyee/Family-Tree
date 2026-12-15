@@ -18,6 +18,8 @@ import { computeHorizon } from '@/lib/kinship/horizon';
 import {
   computeHonorifics,
   applyHonorificOverride,
+  shortenHonorifics,
+  overrideKey,
   type DisplayHonorific,
 } from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
@@ -114,7 +116,8 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     if (prof.data) {
       const rest = { ...(prof.data as Profile) } as Partial<Profile>;
       delete rest.user_id;
-      setProfile(rest as Omit<Profile, 'user_id'>);
+      // Defaults first: a column added later may be missing until its migration runs.
+      setProfile({ ...DEFAULT_PROFILE, ...rest });
     }
     setRecordingRows((rec.data as Recording[]) ?? []);
     setOverrides(
@@ -253,17 +256,21 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
         if (p.id === perspectiveId) continue;
         const path = paths.get(p.id);
         if (!path) continue;
+        const computed = computeHonorifics(graph, perspectiveId, p.id, path, profile.use_cantonese);
+        const shown = profile.short_titles
+          ? shortenHonorifics(computed, profile.use_cantonese)
+          : computed;
         hon.set(
           p.id,
-          computeHonorifics(graph, perspectiveId, p.id, path, profile.use_cantonese).map((h) =>
-            applyHonorificOverride(h, overrides.get(h.simplified), profile.use_cantonese)
+          shown.map((h) =>
+            applyHonorificOverride(h, overrides.get(overrideKey(h)), profile.use_cantonese)
           )
         );
         eng.set(p.id, englishKinship(graph, perspectiveId, p.id, path));
       }
     }
     return { honorifics: hon, english: eng };
-  }, [graph, perspectiveId, visiblePeople, profile.use_cantonese, overrides]);
+  }, [graph, perspectiveId, visiblePeople, profile.use_cantonese, profile.short_titles, overrides]);
 
   // First frame: center on "you" so the tree opens with your own honorific
   // context instead of a zoomed-out (or clipped) whole-tree fit.

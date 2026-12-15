@@ -5,6 +5,7 @@ import ToJyutping from 'to-jyutping';
 import * as OpenCC from 'opencc-js';
 import type { KinGraph, Step } from './graph';
 import { findPath } from './graph';
+import { shortTitle } from './short';
 
 // Cantonese (广东/香港) kinship terms: 老窦, 阿爺, 阿嫲, 阿公, 阿婆, 舅父…
 relationship.setMode('guangdong', modes.guangdong.data);
@@ -17,6 +18,11 @@ export interface Honorific {
   traditional: string;
   /** romanization: pinyin (Mandarin) or jyutping (Cantonese) */
   pinyin: string;
+  /**
+   * Set when this is a short title: the full term(s) it stands for, e.g. 表哥 ← 舅表哥.
+   * Usually one; two when an unknown birth order made both 大舅 and 小舅 into 舅舅.
+   */
+  full?: readonly Honorific[];
 }
 
 /**
@@ -133,19 +139,53 @@ export function fillHonorificForms(input: { traditional?: string; simplified?: s
   };
 }
 
+/**
+ * The key a tree's overrides are stored under: the computed full term, so a family's
+ * custom word keeps working whether short titles are on or off.
+ */
+export function overrideKey(h: Honorific): string {
+  return h.full?.[0]?.simplified ?? h.simplified;
+}
+
 /** Replace a computed honorific with a tree's override, keeping the original key. */
 export function applyHonorificOverride(
   h: Honorific,
   o: { traditional: string; simplified: string; pinyin: string; jyutping: string } | undefined,
   cantonese: boolean
 ): DisplayHonorific {
-  if (!o) return { ...h, origKey: h.simplified };
+  const origKey = overrideKey(h);
+  if (!o) return { ...h, origKey };
   return {
     simplified: o.simplified || h.simplified,
     traditional: o.traditional || h.traditional,
     pinyin: (cantonese ? o.jyutping : o.pinyin) || h.pinyin,
-    origKey: h.simplified,
+    ...(h.full ? { full: h.full } : {}),
+    origKey,
   };
+}
+
+/**
+ * Swap computed terms for their everyday short titles (see ./short.ts), keeping the
+ * full term on `full`. Terms that shorten to the same word merge into one entry.
+ */
+export function shortenHonorifics(hs: readonly Honorific[], cantonese: boolean): Honorific[] {
+  const out: Honorific[] = [];
+  for (const h of hs) {
+    const short = shortTitle(h.simplified, cantonese);
+    const existing = out.findIndex((o) => o.simplified === short);
+    if (short === h.simplified) {
+      if (existing === -1) out.push(h);
+      continue;
+    }
+    const prev = existing === -1 ? undefined : out[existing];
+    if (prev) {
+      // A term that is already its own short title covers this one as is.
+      if (prev.full) out[existing] = { ...prev, full: [...prev.full, h] };
+    } else {
+      out.push({ ...toHonorific(short, cantonese), full: [h] });
+    }
+  }
+  return out;
 }
 
 export function toHonorific(simplified: string, cantonese = false): Honorific {
