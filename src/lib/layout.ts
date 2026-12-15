@@ -5,10 +5,28 @@ export const NODE_H = 96;
 const UNIT_GAP = 48;
 const GEN_GAP = 140;
 const COMPONENT_GAP = 160;
+/** Gap between a plain couple: room for the union point the children hang from. */
+export const COUPLE_GAP = 32;
+/** Gap that carries a label: divorce, remarriage, or a far spouse's union point. */
+export const LABELLED_GAP = 104;
+
+/**
+ * Where a couple's line meets and their children hang from: the middle of the gap
+ * between them. `adjacent` is false when other spouses sit between the two (a third
+ * marriage); the line then runs over the cards in between to reach this point, which
+ * sits in the gap next to the farther spouse.
+ */
+export interface UnionPoint {
+  x: number;
+  y: number;
+  adjacent: boolean;
+}
 
 export interface LayoutResult {
   positions: Map<string, { x: number; y: number }>;
   hidden: Set<string>;
+  /** keyed by the marriage/partner relationship id */
+  unions: Map<string, UnionPoint>;
   /**
    * For each person with an active fold (either direction): everyone that
    * person's folds hide, whether or not another fold hides them too. The size
@@ -19,10 +37,16 @@ export interface LayoutResult {
 
 interface Unit {
   members: [string, ...string[]]; // spouses laid out side by side (never empty)
+  offsets: number[]; // left edge of each member, relative to the unit
+  width: number;
+  /** union point x relative to the unit, keyed by relationship id */
+  unionOffsets: Map<string, { x: number; adjacent: boolean }>;
   gen: number;
   x: number; // left edge
   order: number;
 }
+
+const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`);
 
 export interface FamilyGraph {
   readonly parentsOf: ReadonlyMap<string, readonly string[]>;
@@ -181,9 +205,27 @@ export function computeLayout(
   viewer: string | null = null
 ): LayoutResult {
   const ids = people.map((p) => p.id);
-  const graph = buildFamilyGraph(people, relationships);
-  const { parentsOf, childrenOf, spousesOf } = graph;
+  const idSet = new Set(ids);
+  const parentsOf = new Map<string, string[]>();
+  const childrenOf = new Map<string, string[]>();
+  const spousesOf = new Map<string, string[]>();
+  const spouseRel = new Map<string, Relationship>(); // by pairKey
+  const push = (m: Map<string, string[]>, k: string, v: string) =>
+    m.set(k, [...(m.get(k) ?? []), v]);
 
+  for (const r of relationships) {
+    if (!idSet.has(r.person_a) || !idSet.has(r.person_b)) continue;
+    if (r.type === 'parent' || r.type === 'adoptive_parent') {
+      push(parentsOf, r.person_b, r.person_a);
+      push(childrenOf, r.person_a, r.person_b);
+    } else {
+      push(spousesOf, r.person_a, r.person_b);
+      push(spousesOf, r.person_b, r.person_a);
+      spouseRel.set(pairKey(r.person_a, r.person_b), r);
+    }
+  }
+
+  const graph: FamilyGraph = { parentsOf, childrenOf, spousesOf };
   const hiddenBy = new Map<string, Set<string>>();
   const addHidden = (owner: string, set: ReadonlySet<string>): void => {
     const cur = hiddenBy.get(owner) ?? new Set<string>();
@@ -251,12 +293,23 @@ export function computeLayout(
 
   for (const id of visible) {
     if (unitOf.has(id)) continue;
-    const members: Unit['members'] = [id];
-    for (const s of spousesOf.get(id) ?? []) {
-      if (visSet.has(s) && !unitOf.has(s) && gen.get(s) === gen.get(id)) members.push(s);
+    // Everyone linked by marriage on this row (a widow's second husband, his first
+    // wife, …) shares one unit so their lines never cross other people.
+    const g = gen.get(id)!;
+    const comp = new Set([id]);
+    const stack = [id];
+    while (stack.length) {
+      const n = stack.pop()!;
+      for (const s of spousesOf.get(n) ?? []) {
+        if (visSet.has(s) && !unitOf.has(s) && !comp.has(s) && gen.get(s) === g) {
+          comp.add(s);
+          stack.push(s);
+        }
+      }
     }
-    members.sort(byBirth);
-    const unit: Unit = { members, gen: gen.get(id)!, x: 0, order: units.length };
+    const members = orderSpouseChain(comp, spousesOf, spouseRel, byBirth);
+    const unit = buildUnit(members, g, spousesOf, spouseRel, comp);
+    unit.order = units.length;
     units.push(unit);
     members.forEach((m) => unitOf.set(m, unit));
   }
@@ -271,11 +324,12 @@ export function computeLayout(
   }
 
   const positions = new Map<string, { x: number; y: number }>();
+  const unions = new Map<string, UnionPoint>();
   let componentOffset = 0;
 
   for (const gens of compUnits.values()) {
     const genKeys = [...gens.keys()].sort((a, b) => a - b);
-    const unitWidth = (u: Unit) => u.members.length * NODE_W + (u.members.length - 1) * 8;
+    const unitWidth = (u: Unit) => u.width;
 
     // Initial in-generation order: by birth of first member.
     for (const k of genKeys) gens.get(k)!.sort((a, b) => byBirth(a.members[0], b.members[0]));
@@ -290,13 +344,31 @@ export function computeLayout(
     };
     genKeys.forEach((k) => assignX(gens.get(k)!));
 
+    const memberCenter = (id: string): number | null => {
+      const nu = unitOf.get(id);
+      if (!nu) return null;
+      return nu.x + (nu.offsets[nu.members.indexOf(id)] ?? 0) + NODE_W / 2;
+    };
+    // Children line up under their parents' union point (so each marriage's children
+    // sit under that marriage), parents over their children.
     const neighborsCenters = (u: Unit, dir: 'up' | 'down'): number[] => {
       const cs: number[] = [];
       for (const m of u.members) {
-        const rel = dir === 'up' ? parentsOf.get(m) : childrenOf.get(m);
-        for (const n of rel ?? []) {
-          const nu = unitOf.get(n);
-          if (nu) cs.push(center(nu));
+        const rel = (dir === 'up' ? parentsOf.get(m) : childrenOf.get(m)) ?? [];
+        const [p1, p2] = rel;
+        const union =
+          dir === 'up' && rel.length === 2 && p1 && p2
+            ? spouseRel.get(pairKey(p1, p2))
+            : undefined;
+        const pu = union ? unitOf.get(union.person_a) : undefined;
+        const off = union && pu ? pu.unionOffsets.get(union.id) : undefined;
+        if (pu && off) {
+          cs.push(pu.x + off.x);
+          continue;
+        }
+        for (const n of rel) {
+          const c = memberCenter(n);
+          if (c !== null) cs.push(c);
         }
       }
       return cs;
@@ -351,16 +423,120 @@ export function computeLayout(
     const minGen = genKeys[0] ?? 0;
     for (const k of genKeys) {
       for (const u of gens.get(k)!) {
+        const y = (k - minGen) * (NODE_H + GEN_GAP);
         u.members.forEach((m, i) => {
-          positions.set(m, {
-            x: componentOffset + u.x - minX + i * (NODE_W + 8),
-            y: (k - minGen) * (NODE_H + GEN_GAP),
-          });
+          positions.set(m, { x: componentOffset + u.x - minX + (u.offsets[i] ?? 0), y });
         });
+        for (const [relId, off] of u.unionOffsets) {
+          unions.set(relId, {
+            x: componentOffset + u.x - minX + off.x,
+            y: y + NODE_H / 2,
+            adjacent: off.adjacent,
+          });
+        }
       }
     }
     componentOffset += maxX - minX + COMPONENT_GAP;
   }
 
-  return { positions, hidden, hiddenBy };
+  return { positions, hidden, unions, hiddenBy };
+}
+
+/**
+ * Order one row of spouses ("middle seat"): the person with the most marriages sits in
+ * the middle, their first marriage to the left and later ones to the right. Each
+ * spouse's own other marriages continue outward on their side, so a chain like
+ * first husband – widow – second husband – his second wife reads left to right.
+ * Marriages are ordered by start date, falling back to the spouse's birth date.
+ */
+function orderSpouseChain(
+  comp: ReadonlySet<string>,
+  spousesOf: ReadonlyMap<string, string[]>,
+  spouseRel: ReadonlyMap<string, Relationship>,
+  byBirth: (a: string, b: string) => number
+): [string, ...string[]] {
+  const ids = [...comp];
+  const spousesIn = (m: string): string[] => (spousesOf.get(m) ?? []).filter((s) => comp.has(s));
+  const sortedRoots = [...ids].sort(
+    (a, b) => spousesIn(b).length - spousesIn(a).length || byBirth(a, b)
+  );
+  const root = sortedRoots[0];
+  if (!root) throw new Error('empty spouse unit');
+  if (ids.length === 1) return [root];
+
+  const marriageKey = (m: string, s: string): string =>
+    spouseRel.get(pairKey(m, s))?.start_date ?? '';
+  const byMarriage = (m: string) => (a: string, b: string): number => {
+    const ka = marriageKey(m, a);
+    const kb = marriageKey(m, b);
+    // Undated marriages fall back to birth order, after dated ones.
+    if (ka && kb && ka !== kb) return ka < kb ? -1 : 1;
+    if (ka && !kb) return -1;
+    if (!ka && kb) return 1;
+    return byBirth(a, b);
+  };
+
+  const placed = new Set<string>([root]);
+  const take = (m: string): string[] => {
+    const next = spousesIn(m).filter((s) => !placed.has(s)).sort(byMarriage(m));
+    next.forEach((s) => placed.add(s));
+    return next;
+  };
+  // Outward sequence from m on one side (m itself excluded).
+  const outward = (m: string): string[] => take(m).flatMap((s) => [s, ...outward(s)]);
+
+  const rootSpouses = take(root);
+  const [first, ...later] = rootSpouses;
+  const left = rootSpouses.length >= 2 && first ? [first, ...outward(first)].reverse() : [];
+  const right = (rootSpouses.length >= 2 ? later : rootSpouses).flatMap((s) => [
+    s,
+    ...outward(s),
+  ]);
+  const order = [...left, root, ...right];
+  // Anything unreachable (shouldn't happen: comp is spouse-connected) goes last.
+  for (const id of ids) if (!order.includes(id)) order.push(id);
+  return order as [string, ...string[]];
+}
+
+function buildUnit(
+  members: [string, ...string[]],
+  gen: number,
+  spousesOf: ReadonlyMap<string, string[]>,
+  spouseRel: ReadonlyMap<string, Relationship>,
+  comp: ReadonlySet<string>
+): Unit {
+  const spouseCount = (m: string): number =>
+    (spousesOf.get(m) ?? []).filter((s) => comp.has(s)).length;
+  const gaps: number[] = [];
+  for (let i = 0; i + 1 < members.length; i++) {
+    const a = members[i]!;
+    const b = members[i + 1]!;
+    const r = spouseRel.get(pairKey(a, b));
+    const plain = !!r && !r.ended && spouseCount(a) === 1 && spouseCount(b) === 1;
+    gaps.push(plain ? COUPLE_GAP : LABELLED_GAP);
+  }
+  const offsets: number[] = [0];
+  gaps.forEach((g, i) => offsets.push((offsets[i] ?? 0) + NODE_W + g));
+  const width = (offsets[offsets.length - 1] ?? 0) + NODE_W;
+
+  // Union point of each marriage in this row.
+  const root = members.reduce((best, m) => (spouseCount(m) > spouseCount(best) ? m : best));
+  const rootIdx = members.indexOf(root);
+  const gapMid = (left: number): number =>
+    (offsets[left] ?? 0) + NODE_W + (gaps[left] ?? 0) / 2;
+  const unionOffsets = new Map<string, { x: number; adjacent: boolean }>();
+  for (let i = 0; i < members.length; i++) {
+    for (let j = i + 1; j < members.length; j++) {
+      const r = spouseRel.get(pairKey(members[i]!, members[j]!));
+      if (!r) continue;
+      if (j === i + 1) {
+        unionOffsets.set(r.id, { x: gapMid(i), adjacent: true });
+      } else {
+        // Sit next to whichever spouse is farther from the middle seat.
+        const farIsLeft = Math.abs(i - rootIdx) > Math.abs(j - rootIdx);
+        unionOffsets.set(r.id, { x: gapMid(farIsLeft ? i : j - 1), adjacent: false });
+      }
+    }
+  }
+  return { members, offsets, width, unionOffsets, gen, x: 0, order: 0 };
 }

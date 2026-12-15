@@ -1,3 +1,5 @@
+import type { DatePrecision } from './partialDate';
+
 export type Gender = 'male' | 'female';
 
 export interface Tree {
@@ -20,8 +22,13 @@ export interface Person {
   /** canonical https://www.facebook.com/... profile link (src/lib/social.ts), '' = none */
   facebook_url: string;
   birth_date: string | null;
+  /** birth date is a guess; cards show "~1920" (src/lib/partialDate.ts) */
+  birth_date_estimated: boolean;
   birth_place: string;
+  /** normalized to the 1st of the known period; any value means deceased */
   death_date: string | null;
+  /** how much of death_date is known (src/lib/partialDate.ts) */
+  death_date_precision: DatePrecision;
   death_place: string;
   bio_md: string;
   bio_short: string;

@@ -7,8 +7,11 @@ import type { Person, Relationship, Profile, Gender, HonorificOverride } from '@
 import { displayName } from '@/lib/types';
 import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorific';
 import { formatHonorific, formatFullDate } from '@/lib/format';
+import { romanizeName } from '@/lib/nameRomanization';
 import { mergePeople } from '@/lib/merge';
 import { normalizeFacebookUrl, facebookLabel } from '@/lib/social';
+import { formatPartialDate, toPartialDateFields, toStoredPartialDate } from '@/lib/partialDate';
+import { PartialDateInput } from './PartialDateInput';
 import { AudioButton } from './AudioButton';
 import { Recorder } from './Recorder';
 
@@ -63,6 +66,9 @@ interface PersonPanelProps {
 
 export function PersonPanel(props: PersonPanelProps) {
   const [mode, setMode] = useState<'view' | 'edit'>('view');
+  // Chinese name pronunciation, revealed by tapping the name; starts closed so
+  // the honorific stays the first thing you see (the panel is keyed by person).
+  const [nameOpen, setNameOpen] = useState(false);
   const { person: p, onClose } = props;
 
   return (
@@ -79,7 +85,19 @@ export function PersonPanel(props: PersonPanelProps) {
           )}
           <div>
             <h2 className="text-lg font-semibold leading-tight">
-              {p.name_zh} {p.name_en && <span className="text-stone-500 font-normal">{p.name_en}</span>}
+              {p.name_zh && (
+                <button
+                  type="button"
+                  onClick={() => setNameOpen((o) => !o)}
+                  aria-expanded={nameOpen}
+                  aria-controls="person-name-zh"
+                  title={nameOpen ? 'Hide pronunciation' : 'Show pronunciation'}
+                  className="font-semibold underline decoration-stone-400 decoration-dotted underline-offset-4 hover:decoration-stone-700"
+                >
+                  {p.name_zh}
+                </button>
+              )}{' '}
+              {p.name_en && <span className="text-stone-500 font-normal">{p.name_en}</span>}
             </h2>
             {p.nicknames.length > 0 && (
               <p className="text-xs text-stone-500">“{p.nicknames.join('” “')}”</p>
@@ -90,6 +108,17 @@ export function PersonPanel(props: PersonPanelProps) {
           ✕
         </button>
       </div>
+      {nameOpen && p.name_zh && (
+        <NamePronunciation
+          person={p}
+          cantonese={props.cantonese}
+          showRomanization={props.profile.show_pinyin}
+          recordingPath={props.recordings.get(`person:${p.id}`) ?? null}
+          canEdit={props.canEdit}
+          treeId={props.treeId}
+          onChanged={props.onChanged}
+        />
+      )}
       {mode === 'view' ? (
         <ViewMode {...props} startEdit={() => setMode('edit')} />
       ) : (
@@ -110,6 +139,68 @@ export function PersonPanel(props: PersonPanelProps) {
   );
 }
 
+/**
+ * The Chinese name with its romanization over each character (pinyin, or
+ * jyutping in Cantonese mode; hidden when romanization is off), a speaker
+ * (recording if any, else TTS) and, for editors, a recorder. Shown under the
+ * header when the name is tapped. The name is shown as typed, never converted.
+ */
+function NamePronunciation({
+  person,
+  cantonese,
+  showRomanization,
+  recordingPath,
+  canEdit,
+  treeId,
+  onChanged,
+}: {
+  person: Person;
+  cantonese: boolean;
+  showRomanization: boolean;
+  recordingPath: string | null;
+  canEdit: boolean;
+  treeId: string;
+  onChanged: () => void;
+}) {
+  const segments = romanizeName(person.name_zh, cantonese);
+  return (
+    <div
+      id="person-name-zh"
+      className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3 py-2"
+    >
+      <span lang="zh" className="text-xl leading-loose">
+        {showRomanization
+          ? segments.map((s, i) =>
+              s.reading ? (
+                <ruby key={i} className="mx-0.5">
+                  {s.text}
+                  <rt className="text-[11px] font-normal text-stone-500">{s.reading}</rt>
+                </ruby>
+              ) : (
+                <span key={i}>{s.text}</span>
+              )
+            )
+          : person.name_zh}
+      </span>
+      <AudioButton
+        text={person.name_zh}
+        recordingPath={recordingPath}
+        voiceGender={person.gender}
+        cantonese={cantonese}
+        size="sm"
+      />
+      {canEdit && (
+        <Recorder
+          treeId={treeId}
+          subject={{ kind: 'person', personId: person.id }}
+          label={person.name_zh}
+          onSaved={onChanged}
+        />
+      )}
+    </div>
+  );
+}
+
 function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
   const { person: p, honorifics, english, profile, canEdit, isMe, recordings, treeId } = props;
   const [showAddRelative, setShowAddRelative] = useState(false);
@@ -122,7 +213,6 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
   const myRels = props.relationships
     .filter((r) => r.person_a === p.id || r.person_b === p.id)
     .sort((a, b) => relOrder(a) - relOrder(b));
-  const nameRec = recordings.get(`person:${p.id}`) ?? null;
 
   const deletePerson = async () => {
     if (props.isClaimed) {
@@ -213,35 +303,14 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
         </div>
       )}
 
-      {/* Name pronunciation */}
-      {p.name_zh && (
-        <div className="flex items-center gap-2">
-          <span className="text-stone-500">Name:</span>
-          <span>{p.name_zh}</span>
-          <AudioButton
-            text={p.name_zh}
-            recordingPath={nameRec}
-            voiceGender={p.gender}
-            cantonese={props.cantonese}
-            size="sm"
-          />
-          {canEdit && (
-            <Recorder
-              treeId={treeId}
-              subject={{ kind: 'person', personId: p.id }}
-              label={p.name_zh}
-              onSaved={props.onChanged}
-            />
-          )}
-        </div>
-      )}
-
       <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-stone-700">
         {p.birth_date && (
           <>
             <dt className="text-stone-400">Born</dt>
             <dd>
-              {formatFullDate(p.birth_date)}
+              {p.birth_date_estimated
+                ? `~${p.birth_date.slice(0, 4)} (estimated)`
+                : formatFullDate(p.birth_date)}
               {p.birth_place && ` · ${p.birth_place}`}
             </dd>
           </>
@@ -250,7 +319,7 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           <>
             <dt className="text-stone-400">Died</dt>
             <dd>
-              {formatFullDate(p.death_date)}
+              {formatPartialDate(p.death_date, p.death_date_precision)}
               {p.death_place && ` · ${p.death_place}`}
             </dd>
           </>
@@ -670,7 +739,8 @@ function AddRelativeForm({
   const [busy, setBusy] = useState(false);
 
   // Anchor's spouses/partners — offered as co-parents when adding a child, so
-  // both parents get linked in one step (current spouses pre-checked).
+  // both parents get linked in one step. A sole current spouse/partner is
+  // pre-checked; with several (current or former) none are, so the user picks.
   const spouseLinks = relationships
     .filter(
       (r) =>
@@ -682,7 +752,8 @@ function AddRelativeForm({
       ended: r.ended,
     }));
   const [coParentIds, setCoParentIds] = useState<Set<string>>(
-    () => new Set(spouseLinks.filter((s) => !s.ended).map((s) => s.id))
+    () =>
+      new Set(spouseLinks.length === 1 ? spouseLinks.filter((s) => !s.ended).map((s) => s.id) : [])
   );
   const toggleCoParent = (id: string) =>
     setCoParentIds((prev) => {
@@ -816,11 +887,11 @@ function AddRelativeForm({
 
   return (
     <div className="space-y-2 rounded-xl border border-stone-200 bg-stone-50 p-3">
-      <div className="flex items-center gap-2">
+      <div className="space-y-2">
         <select
           value={kind}
           onChange={(e) => setKind(e.target.value as RelKind)}
-          className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+          className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
         >
           <option value="child">Child of {displayName(anchor)}</option>
           <option value="parent">Parent of {displayName(anchor)}</option>
@@ -831,7 +902,7 @@ function AddRelativeForm({
         <select
           value={existingId}
           onChange={(e) => setExistingId(e.target.value)}
-          className="min-w-0 flex-1 rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+          className="w-full rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
         >
           <option value="">➕ New person…</option>
           {people
@@ -852,61 +923,63 @@ function AddRelativeForm({
           )}
         </select>
       </div>
-      {kind === 'child' && spouseLinks.length > 0 && (
-        <div className="space-y-1 text-xs text-stone-600">
-          {spouseLinks.map((s) => {
-            const sp = people.find((x) => x.id === s.id) ?? hiddenPeople.find((x) => x.id === s.id);
-            if (!sp) return null;
-            return (
-              <label key={s.id} className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={coParentIds.has(s.id)}
-                  onChange={() => toggleCoParent(s.id)}
-                  className="h-3.5 w-3.5 accent-stone-900"
-                />
-                Also add {displayName(sp)}
-                {s.ended ? ' (former spouse)' : ''} as a parent
-              </label>
-            );
-          })}
-        </div>
-      )}
-      {needsPlaceholderParent && (
-        <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
-          {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
-          … and …”) will be added to link the siblings. Edit it later to fill in the real
-          parent.
-        </p>
-      )}
-      {!existingId && (
-        <div className="flex gap-2">
-          <input
-            placeholder="中文名"
-            value={nameZh}
-            onChange={(e) => setNameZh(e.target.value)}
-            className="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
-          />
-          <input
-            placeholder="English name"
-            value={nameEn}
-            onChange={(e) => setNameEn(e.target.value)}
-            className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
-          />
-          <select
-            value={gender}
-            onChange={(e) => {
-              setGender(e.target.value as Gender | '');
-              setGenderTouched(true);
-            }}
-            className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
-          >
-            <option value="">Gender?</option>
-            <option value="male">Male</option>
-            <option value="female">Female</option>
-          </select>
-        </div>
-      )}
+      <div className="space-y-2 pl-3 empty:hidden">
+        {kind === 'child' && spouseLinks.length > 0 && (
+          <div className="space-y-1 text-xs text-stone-600">
+            {spouseLinks.map((s) => {
+              const sp = people.find((x) => x.id === s.id) ?? hiddenPeople.find((x) => x.id === s.id);
+              if (!sp) return null;
+              return (
+                <label key={s.id} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={coParentIds.has(s.id)}
+                    onChange={() => toggleCoParent(s.id)}
+                    className="h-3.5 w-3.5 accent-stone-900"
+                  />
+                  Also add {displayName(sp)}
+                  {s.ended ? ' (former spouse)' : ''} as a parent
+                </label>
+              );
+            })}
+          </div>
+        )}
+        {needsPlaceholderParent && (
+          <p className="rounded-lg bg-amber-50 px-2 py-1.5 text-xs text-amber-700">
+            {displayName(anchor)} has no parent on record, so a placeholder parent (“Parent of
+            … and …”) will be added to link the siblings. Edit it later to fill in the real
+            parent.
+          </p>
+        )}
+        {!existingId && (
+          <div className="flex gap-2">
+            <input
+              placeholder="中文名"
+              value={nameZh}
+              onChange={(e) => setNameZh(e.target.value)}
+              className="w-24 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
+            />
+            <input
+              placeholder="English name"
+              value={nameEn}
+              onChange={(e) => setNameEn(e.target.value)}
+              className="min-w-0 flex-1 rounded-lg border border-stone-300 px-2 py-1.5 text-xs"
+            />
+            <select
+              value={gender}
+              onChange={(e) => {
+                setGender(e.target.value as Gender | '');
+                setGenderTouched(true);
+              }}
+              className="rounded-lg border border-stone-300 bg-white px-2 py-1.5 text-xs"
+            >
+              <option value="">Gender?</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </div>
+        )}
+      </div>
       <button
         onClick={save}
         disabled={busy}
@@ -953,8 +1026,9 @@ export function PersonForm({
     email: person?.email ?? '',
     facebook_url: person?.facebook_url ?? '',
     birth_date: person?.birth_date ?? '',
+    birth_date_estimated: person?.birth_date_estimated ?? false,
     birth_place: person?.birth_place ?? '',
-    death_date: person?.death_date ?? '',
+    death: toPartialDateFields(person?.death_date ?? null, person?.death_date_precision ?? 'day'),
     death_place: person?.death_place ?? '',
     bio_short: person?.bio_short ?? '',
     bio_md: person?.bio_md ?? '',
@@ -1009,9 +1083,10 @@ export function PersonForm({
   };
 
   const facebookUrl = normalizeFacebookUrl(f.facebook_url);
+  const death = toStoredPartialDate(f.death);
 
   const save = async () => {
-    if (facebookUrl === null) return;
+    if (facebookUrl === null || death === 'invalid') return;
     if (!person && others) {
       const en = f.name_en.trim().toLowerCase();
       const zh = f.name_zh.trim();
@@ -1055,8 +1130,10 @@ export function PersonForm({
       email: f.email.trim(),
       facebook_url: facebookUrl,
       birth_date: f.birth_date || null,
+      birth_date_estimated: !!f.birth_date && f.birth_date_estimated,
       birth_place: f.birth_place.trim(),
-      death_date: f.death_date || null,
+      death_date: death?.date ?? null,
+      death_date_precision: death?.precision ?? 'day',
       death_place: f.death_place.trim(),
       bio_short: f.bio_short.slice(0, 140),
       bio_md: f.bio_md,
@@ -1179,6 +1256,17 @@ export function PersonForm({
         <div>
           <span className={label}>Birth date</span>
           <input type="date" className={input} value={f.birth_date} onChange={set('birth_date')} />
+          <label className="mt-1 flex items-center gap-1.5 text-[11px] text-stone-500">
+            <input
+              type="checkbox"
+              checked={f.birth_date_estimated}
+              onChange={(e) => {
+                setF({ ...f, birth_date_estimated: e.target.checked });
+                onDirtyChange?.(true);
+              }}
+            />
+            Estimated (shown as ~year)
+          </label>
         </div>
         <div>
           <span className={label}>Birth place</span>
@@ -1193,11 +1281,18 @@ export function PersonForm({
             placeholder="e.g. chef, restaurant owner"
           />
         </div>
-        <div>
-          <span className={label}>Death date</span>
-          <input type="date" className={input} value={f.death_date} onChange={set('death_date')} />
+        <div className="col-span-2">
+          <span className={label}>Death date (year, month and day optional)</span>
+          <PartialDateInput
+            value={f.death}
+            invalid={death === 'invalid'}
+            onChange={(v) => {
+              setF({ ...f, death: v });
+              onDirtyChange?.(true);
+            }}
+          />
         </div>
-        <div>
+        <div className="col-span-2">
           <span className={label}>Death place</span>
           <input className={input} value={f.death_place} onChange={set('death_place')} />
         </div>
@@ -1247,7 +1342,7 @@ export function PersonForm({
       <div className="flex gap-2">
         <button
           onClick={save}
-          disabled={busy || facebookUrl === null}
+          disabled={busy || facebookUrl === null || death === 'invalid'}
           className="rounded-full bg-stone-900 px-4 py-1.5 text-xs font-medium text-white disabled:opacity-40"
         >
           {busy ? 'Saving…' : 'Save'}

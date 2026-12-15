@@ -5,6 +5,8 @@ import type { Person } from '@/lib/types';
 import type { HonorificDisplay } from '@/lib/format';
 import { capitalize, formatDates } from '@/lib/format';
 import { AudioButton } from './AudioButton';
+import { NODE_H } from '@/lib/layout';
+import { isDeceased } from '@/lib/partialDate';
 
 export type PersonNodeData = {
   person: Person;
@@ -21,21 +23,30 @@ export type PersonNodeData = {
   voiceGender: 'male' | 'female' | null;
   cantonese: boolean;
   onToggleCollapse: (id: string) => void;
+  /** 前夫 / 前妻 / 前任 when all this person's marriages ended in divorce */
+  exBadge: string | null;
 };
 
 export type PersonFlowNode = Node<PersonNodeData, 'person'>;
 
+/** Middle of a card at its minimum height (NODE_H). */
+const SPOUSE_HANDLE_TOP = NODE_H / 2;
+
 function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
   const zoom = useStore((s) => s.transform[2]);
   const { person: p, honorific: h, english, isMe } = data;
-  const deceased = !!p.death_date;
+  const deceased = isDeceased(p);
+  // Memorial ring (echoes 黑框 photos): dark in light mode, light in dark mode.
+  const memorialRing = 'ring-[3px] ring-stone-800';
 
   const handles = (
     <>
       <Handle type="target" position={Position.Top} id="t" className="!opacity-0" />
       <Handle type="source" position={Position.Bottom} id="b" className="!opacity-0" />
-      <Handle type="source" position={Position.Right} id="rs" className="!opacity-0" />
-      <Handle type="target" position={Position.Left} id="lt" className="!opacity-0" />
+      {/* Spouse handles sit at a fixed height, not 50%: cards grow to fit their text,
+          and a taller card would otherwise tilt the straight spouse line. */}
+      <Handle type="source" position={Position.Right} id="rs" className="!opacity-0" style={{ top: SPOUSE_HANDLE_TOP }} />
+      <Handle type="target" position={Position.Left} id="lt" className="!opacity-0" style={{ top: SPOUSE_HANDLE_TOP }} />
     </>
   );
 
@@ -67,7 +78,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <img
             src={data.photoUrl}
             alt={initial}
-            className={`h-16 w-16 rounded-full object-cover ${deceased ? 'opacity-60 grayscale' : ''} ${
+            className={`h-16 w-16 rounded-full object-cover ${deceased ? `opacity-60 grayscale ${memorialRing}` : ''} ${
               isMe ? 'ring-4 ring-amber-400' : ''
             } ${selected ? 'ring-4 ring-amber-300' : ''}`}
           />
@@ -83,7 +94,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <div
             className={`flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold ${
               isMe ? 'bg-amber-400 text-white' : deceased ? 'bg-stone-300 text-stone-600' : 'bg-stone-700 text-white'
-            } ${selected ? 'ring-4 ring-amber-300' : ''}`}
+            } ${deceased ? memorialRing : ''} ${selected ? 'ring-4 ring-amber-300' : ''}`}
           >
             {initial}
           </div>
@@ -96,7 +107,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
 
   return (
     <div
-      className={`h-[96px] w-[190px] rounded-xl border bg-white px-3 py-2 shadow-sm transition-shadow ${
+      className={`flex min-h-[96px] w-[190px] flex-col rounded-xl border bg-white px-3 pt-2 pb-1.5 shadow-sm transition-shadow ${
         selected ? 'border-amber-500 ring-2 ring-amber-300' : 'border-stone-300'
       } ${isMe ? 'outline outline-2 outline-amber-400' : ''} ${deceased ? 'bg-stone-100' : ''} ${
         p.placeholder ? 'border-dashed bg-stone-50' : ''
@@ -131,19 +142,33 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           placeholder
         </span>
       )}
+      {data.exBadge && !p.placeholder && (
+        <span className="absolute -top-2 left-3 rounded-full border border-stone-300 bg-stone-100 px-1.5 text-[10px] leading-4 text-stone-600">
+          {data.exBadge}
+        </span>
+      )}
+      {deceased && (
+        <span
+          className="absolute -top-2 right-3 rounded-full bg-stone-600 px-1.5 text-[10px] leading-4 text-white"
+          title="Deceased"
+        >
+          已故
+        </span>
+      )}
       <div className="flex items-start justify-between gap-1">
         {data.photoUrl && !compact && (
           // eslint-disable-next-line @next/next/no-img-element
           <img
             src={data.photoUrl}
             alt=""
-            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ring-1 ring-stone-200 ${
-              deceased ? 'opacity-70 grayscale' : ''
+            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ${
+              deceased ? `opacity-70 grayscale ${memorialRing}` : 'ring-1 ring-stone-200'
             }`}
           />
         )}
         <div className="min-w-0 flex-1">
           <div
+            title={[p.name_zh, p.name_en].filter(Boolean).join(' ')}
             className={`truncate text-sm leading-tight ${
               p.placeholder ? 'italic font-normal text-stone-400' : 'font-semibold'
             }`}
@@ -155,12 +180,16 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           </div>
           {h ? (
             <div className="mt-0.5 leading-tight">
-              <span className="text-base font-medium text-rose-700">{h.hanzi}</span>
+              {/* keep-all: wrap only at the spaces around "·", never mid-term;
+                  wrap-anywhere still breaks a single term too wide for the card. */}
+              <span className="break-keep wrap-anywhere text-base font-medium text-rose-700">{h.hanzi}</span>
               {!compact && h.pinyin && (
                 <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
               )}
               {!compact && english && (
-                <div className="text-[10px] text-stone-500 truncate">{capitalize(english)}</div>
+                <div className="truncate text-[10px] text-stone-500" title={capitalize(english)}>
+                  {capitalize(english)}
+                </div>
               )}
             </div>
           ) : isMe ? (
@@ -178,8 +207,8 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
         )}
       </div>
       {!compact && (
-        <div className="absolute bottom-1.5 left-3 right-3 flex items-center justify-between text-[10px] text-stone-400">
-          <span>{formatDates(p.birth_date, p.death_date)}</span>
+        <div className="mt-auto flex items-center justify-between pt-0.5 text-[10px] text-stone-400">
+          <span>{formatDates(p)}</span>
           {data.canCollapse && (
             <button
               onClick={(e) => {

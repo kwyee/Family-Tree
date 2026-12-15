@@ -1,18 +1,21 @@
 'use client';
-import { useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ReactFlow,
   Background,
   Controls,
   useReactFlow,
   type Edge,
+  type NodeChange,
   type NodeMouseHandler,
   type EdgeMouseHandler,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { PersonNode, type PersonFlowNode } from './PersonNode';
+import { CoupleEdge, UnionChildEdge } from './TreeEdges';
 
 const nodeTypes = { person: PersonNode };
+const edgeTypes = { couple: CoupleEdge, unionChild: UnionChildEdge };
 
 export interface Focus {
   id: string;
@@ -49,11 +52,41 @@ export function TreeCanvas({
   const onNodeClick: NodeMouseHandler = (_, node) => onSelectPerson(node.id);
   const onEdgeClick: EdgeMouseHandler = (_, edge) => onSelectRelationship(edge.id);
 
+  // React Flow rebuilds a node's internals from the node object we pass and
+  // keeps its measured size only if that object carries `measured`. Our nodes
+  // are rebuilt often (every frame while a fold animates), so without this
+  // each update re-measures every card and edges vanish meanwhile. Cards
+  // grow with their text, so the size must come from React Flow, not a constant.
+  const [sizes, setSizes] = useState<ReadonlyMap<string, { width: number; height: number }>>(
+    new Map()
+  );
+  const onNodesChange = useCallback((changes: NodeChange<PersonFlowNode>[]) => {
+    const measured = changes.flatMap((c) =>
+      c.type === 'dimensions' && c.dimensions ? [[c.id, c.dimensions] as const] : []
+    );
+    if (!measured.length) return;
+    setSizes((prev) => {
+      const next = new Map(prev);
+      for (const [id, d] of measured) next.set(id, d);
+      return next;
+    });
+  }, []);
+  const sizedNodes = useMemo(
+    () =>
+      nodes.map((n) => {
+        const m = sizes.get(n.id);
+        return m ? { ...n, measured: m } : n;
+      }),
+    [nodes, sizes]
+  );
+
   return (
     <ReactFlow
-      nodes={nodes}
+      nodes={sizedNodes}
+      onNodesChange={onNodesChange}
       edges={edges}
       nodeTypes={nodeTypes}
+      edgeTypes={edgeTypes}
       onNodeClick={onNodeClick}
       onEdgeClick={onEdgeClick}
       onPaneClick={onClearSelection}

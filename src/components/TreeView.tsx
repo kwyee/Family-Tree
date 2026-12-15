@@ -21,7 +21,8 @@ import {
   type DisplayHonorific,
 } from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
-import { buildFamilyGraph, computeLayout, NODE_H, NODE_W } from '@/lib/layout';
+import { buildFamilyGraph, computeLayout } from '@/lib/layout';
+import { buildEdges, exBadges } from '@/lib/treeEdges';
 import {
   addFold,
   canFold,
@@ -267,15 +268,17 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   // First frame: center on "you" so the tree opens with your own honorific
   // context instead of a zoomed-out (or clipped) whole-tree fit.
   const didInitialFocus = useRef(false);
-  const meIdRef = useRef<string | null>(null);
-  meIdRef.current = myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null;
+  const initialFocusId = useMemo(
+    () => (myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null),
+    [myMeId, visiblePeople]
+  );
   // After the canvas initializes (its fitView has applied), glide in to "you".
   const onCanvasReady = useCallback(() => {
     if (didInitialFocus.current) return;
     didInitialFocus.current = true;
-    const id = meIdRef.current;
+    const id = initialFocusId;
     if (id) setTimeout(() => setFocus({ id, nonce: 1, mode: 'center' }), 250);
-  }, []);
+  }, [initialFocusId]);
 
   const searchIndex = useMemo(
     () => buildSearchIndex(visiblePeople, honorifics, english),
@@ -359,6 +362,8 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     [layout.hiddenBy]
   );
 
+  const exBadgeOf = useMemo(() => exBadges(visiblePeople, visibleRels), [visiblePeople, visibleRels]);
+
   const nodes: PersonFlowNode[] = useMemo(() => {
     return visiblePeople
       .filter((p) => layout.positions.has(p.id))
@@ -368,10 +373,6 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           id: p.id,
           type: 'person' as const,
           position: layout.positions.get(p.id)!,
-          // Cards are a fixed size. Passing it keeps React Flow's measurements
-          // (and so the edges) across new node objects, e.g. every animation
-          // frame; without it each update re-measures and edges blink out.
-          measured: { width: NODE_W, height: NODE_H },
           data: {
             person: p,
             honorific: h ? formatHonorific(h, profile) : null,
@@ -385,52 +386,17 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
             voiceGender,
             cantonese: profile.use_cantonese,
             onToggleCollapse: toggleCollapse,
+            exBadge: exBadgeOf.get(p.id) ?? null,
           },
           selected: selection?.kind === 'person' && selection.id === p.id,
         };
       });
-  }, [visiblePeople, familyGraph, layout, honorifics, english, profile, perspectiveId, activeFolds, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender]);
+  }, [visiblePeople, familyGraph, layout, honorifics, english, profile, perspectiveId, activeFolds, latestRecordings, selection, toggleCollapse, photoUrlFor, voiceGender, exBadgeOf]);
 
-  const edges: Edge[] = useMemo(() => {
-    const out: Edge[] = [];
-    for (const r of visibleRels) {
-      const pa = layout.positions.get(r.person_a);
-      const pb = layout.positions.get(r.person_b);
-      if (!pa || !pb) continue;
-      if (r.type === 'parent' || r.type === 'adoptive_parent') {
-        out.push({
-          id: r.id,
-          source: r.person_a,
-          target: r.person_b,
-          sourceHandle: 'b',
-          targetHandle: 't',
-          type: 'smoothstep',
-          style: {
-            stroke: 'var(--tree-edge)',
-            strokeWidth: 1.5,
-            strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
-          },
-        });
-      } else {
-        const [left, right] = pa.x <= pb.x ? [r.person_a, r.person_b] : [r.person_b, r.person_a];
-        out.push({
-          id: r.id,
-          source: left,
-          target: right,
-          sourceHandle: 'rs',
-          targetHandle: 'lt',
-          type: 'straight',
-          style: {
-            stroke: 'var(--tree-spouse-edge)',
-            strokeWidth: 2,
-            opacity: r.ended ? 0.3 : 0.9,
-            strokeDasharray: r.ended ? '6 5' : undefined,
-          },
-        });
-      }
-    }
-    return out;
-  }, [visibleRels, layout]);
+  const edges: Edge[] = useMemo(
+    () => buildEdges(visiblePeople, visibleRels, layout),
+    [visiblePeople, visibleRels, layout]
+  );
 
   const animated = useFoldAnimation(nodes, edges, activeFolds, layout.hiddenBy);
 

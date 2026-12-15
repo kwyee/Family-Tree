@@ -14,7 +14,8 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 ## Deploy
 
 - Supabase project "Family Tree" (ref ayfxbfwdiaxlbodignzg, us-east-1), linked; schema
-  changes ship with `supabase db push --remote` (dry-run first with `--dry-run`)
+  changes ship with `supabase db push --remote` (dry-run first with `--dry-run`); see
+  Database migrations below
 - Vercel project kensoft/family-tree, prod URL https://family-tree-beta-five.vercel.app;
   env vars NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY (publishable key) set for
   all environments. Never set NEXT_PUBLIC_ENABLE_DEV_LOGIN in Vercel. ANTHROPIC_API_KEY
@@ -31,6 +32,27 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 - Supabase Auth URL config: Site URL = prod URL; redirects = prod /auth/callback and
   https://family-tree-*-kensoft.vercel.app/**
 
+## Database migrations
+- One shared local stack: every worktree under .claude/worktrees/ uses the same Docker
+  database and migration history. A migration applied from one worktree counts as applied
+  for all, and `supabase migration up` then fails in a checkout without that file ("Remote
+  migration versions not found in local migrations directory"). Never `supabase migration
+  repair` another session's version; apply your own SQL with psql and, if needed, insert
+  its version into `supabase_migrations.schema_migrations`
+- Picking a number: check origin/master and other branches/worktrees first
+  (`git fetch && git ls-tree --name-only origin/master supabase/migrations/`,
+  `ls .claude/worktrees/*/supabase/migrations/`); two branches once both took 0011
+- Merging a branch with a migration: Vercel deploys master on every push, so apply it to
+  the cloud right after merging (`supabase db push --remote --dry-run`, then without
+  `--dry-run`). PR #2 once shipped code reading people.facebook_url before the column existed
+- Out of order (merged number older than the newest applied in the cloud): add
+  `--include-all` to both the dry run and the real push
+- Grants: `anon` has no table access (0013). `authenticated` gets select/insert/update/
+  delete on new tables by default (0002); RLS still gates rows. `service_role` (secret key,
+  /api/stats only) has SELECT on trees, people, relationships, tree_members and recordings
+  only (0012): grant it SELECT on a new table only if /api/stats should count it. New
+  functions are executable by authenticated (0002) but not anon/PUBLIC (0010)
+
 ## Security
 - RLS on all tables (see supabase/migrations/)
 - .env files gitignored, no secrets in source code; local .env.local holds only Supabase's public local-dev defaults
@@ -39,8 +61,6 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 
 ## Notes
 - `npm test` = vitest (kinship engine + layout + visibility horizon); keep these green — they encode correct Chinese honorifics and the privacy boundary
-- New tables need explicit grants (see supabase/migrations/0002_grants.sql pattern); new
-  functions are NOT executable by anon/PUBLIC by default (0010_function_grants.sql)
 - Honorific languages: Mandarin (default) and Cantonese via relationship.js's 广东 mode
   (registered in src/lib/kinship/honorific.ts; profile flag `use_cantonese` switches terms,
   jyutping romanization via to-jyutping, and zh-HK TTS voice preference)

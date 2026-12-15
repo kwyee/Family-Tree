@@ -158,8 +158,14 @@ export function useFoldAnimation(
         style: { ...x.node.style, opacity: 1 - k, pointerEvents: 'none' },
       });
     }
+    // Couple and child-to-union lines are drawn from the final layout's union
+    // points, not live card positions, so they'd sit still while cards move:
+    // keep them hidden until the cards land, then fade them in.
+    const settle = clamp01((elapsed - (plan.total - DURATION * 0.3)) / (DURATION * 0.3));
     // Edges to arriving relatives fade in once their card has mostly arrived.
     const fadedEdges = edges.map((e) => {
+      if (e.type === 'couple' || e.type === 'unionChild')
+        return { ...e, style: { ...e.style, opacity: settle * Number(e.style?.opacity ?? 1) } };
       if (!plan.entering.has(e.source) && !plan.entering.has(e.target)) return e;
       const d = Math.max(plan.delay.get(e.source) ?? 0, plan.delay.get(e.target) ?? 0);
       const k = clamp01((elapsed - d - DURATION * 0.6) / (DURATION * 0.4));
