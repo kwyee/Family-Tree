@@ -21,7 +21,7 @@ import {
   type DisplayHonorific,
 } from '@/lib/kinship/honorific';
 import { englishKinship } from '@/lib/kinship/english';
-import { buildFamilyGraph, computeLayout } from '@/lib/layout';
+import { buildFamilyGraph, computeLayout, NODE_H, NODE_W } from '@/lib/layout';
 import {
   addFold,
   canFold,
@@ -38,6 +38,7 @@ import type { PersonFlowNode } from './PersonNode';
 import { PersonPanel, PersonForm } from './PersonPanel';
 import { RelationshipPanel } from './RelationshipPanel';
 import { SearchBar } from './SearchBar';
+import { useFoldAnimation } from './useFoldAnimation';
 
 type Selection =
   | { kind: 'person'; id: string }
@@ -366,6 +367,10 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           id: p.id,
           type: 'person' as const,
           position: layout.positions.get(p.id)!,
+          // Cards are a fixed size. Passing it keeps React Flow's measurements
+          // (and so the edges) across new node objects, e.g. every animation
+          // frame; without it each update re-measures and edges blink out.
+          measured: { width: NODE_W, height: NODE_H },
           data: {
             person: p,
             honorific: h ? formatHonorific(h, profile) : null,
@@ -425,6 +430,8 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     }
     return out;
   }, [visibleRels, layout]);
+
+  const animated = useFoldAnimation(nodes, edges, activeFolds, layout.hiddenBy);
 
   // Undo/redo: every tree mutation records its inverse (see lib/ops.ts).
   const recordHistory = useCallback((entry: HistoryEntry) => {
@@ -627,8 +634,9 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       ) : (
         <ReactFlowProvider>
           <TreeCanvas
-            nodes={nodes}
-            edges={edges}
+            nodes={animated.nodes}
+            edges={animated.edges}
+            positions={layout.positions}
             focus={focus}
             onReady={onCanvasReady}
             onSelectPerson={(id) => {

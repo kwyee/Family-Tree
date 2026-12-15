@@ -28,6 +28,7 @@ export interface Focus {
 export function TreeCanvas({
   nodes,
   edges,
+  positions,
   focus,
   onReady,
   onSelectPerson,
@@ -36,6 +37,8 @@ export function TreeCanvas({
 }: {
   nodes: PersonFlowNode[];
   edges: Edge[];
+  /** final layout positions; focus aims here even while cards are animating */
+  positions: ReadonlyMap<string, { x: number; y: number }>;
   focus: Focus | null;
   /** fires once the canvas is initialized (after the initial fitView) */
   onReady?: () => void;
@@ -66,21 +69,27 @@ export function TreeCanvas({
       proOptions={{ hideAttribution: true }}
       colorMode="system"
     >
-      <FocusHandler focus={focus} nodes={nodes} />
+      <FocusHandler focus={focus} positions={positions} />
       <Background gap={24} color="var(--tree-grid)" />
       <Controls showInteractive={false} position="bottom-right" />
     </ReactFlow>
   );
 }
 
-function FocusHandler({ focus, nodes }: { focus: Focus | null; nodes: PersonFlowNode[] }) {
+function FocusHandler({
+  focus,
+  positions,
+}: {
+  focus: Focus | null;
+  positions: ReadonlyMap<string, { x: number; y: number }>;
+}) {
   const { setCenter, getZoom, flowToScreenPosition } = useReactFlow();
   useEffect(() => {
     if (!focus) return;
-    const node = nodes.find((n) => n.id === focus.id);
-    if (!node) return;
-    const cx = node.position.x + 95;
-    const cy = node.position.y + 48;
+    const pos = positions.get(focus.id);
+    if (!pos) return;
+    const cx = pos.x + 95;
+    const cy = pos.y + 48;
     if (focus.mode === 'ensure') {
       // Skip the pan when the node is already comfortably visible and not
       // covered by the header or the detail panel (right on desktop, bottom

@@ -39,6 +39,8 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
     </>
   );
 
+  const folded = data.isCollapsed && data.hiddenCount > 0;
+
   // Far zoom: just a dot — the photo if there is one, else an initial.
   if (zoom < 0.3) {
     const initial = (p.name_zh || p.name_en || '?').slice(0, 1);
@@ -47,6 +49,19 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
         className={`flex h-[96px] w-[190px] items-center justify-center`}
       >
         {handles}
+        {folded && (
+          // Large type: at this zoom 11px text would be a couple of pixels tall.
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              data.onToggleCollapse(p.id);
+            }}
+            className="absolute right-6 top-0 z-10 rounded-full bg-stone-900 px-2 text-xl font-semibold text-white"
+            title={`Show ${data.hiddenCount} hidden ${data.hiddenCount === 1 ? 'relative' : 'relatives'}`}
+          >
+            +{data.hiddenCount}
+          </button>
+        )}
         {data.photoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
@@ -78,7 +93,6 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
   }
 
   const compact = zoom < 0.6;
-  const folded = data.isCollapsed && data.hiddenCount > 0;
 
   return (
     <div
