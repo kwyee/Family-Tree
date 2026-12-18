@@ -1,6 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { computeLayout } from '../src/lib/layout';
-import { buildEdges, exBadges, type CoupleEdgeData } from '../src/lib/treeEdges';
+import {
+  buildEdges,
+  exBadges,
+  type CoupleEdgeData,
+  type ParentChildEdgeData,
+} from '../src/lib/treeEdges';
 import type { Person, Relationship } from '../src/lib/types';
 
 const person = (
@@ -81,6 +86,39 @@ describe('buildEdges', () => {
     const people = [person('a', '1960-01-01'), person('b', '1962-01-01'), person('c', '1990-01-01')];
     const rels = [rel('pa', 'parent', 'a', 'c'), rel('pb', 'parent', 'b', 'c')];
     expect(edgesFor(people, rels).filter((e) => e.target === 'c')).toHaveLength(2);
+  });
+
+  it('raises one of two single parents\' runs when their children interleave', () => {
+    // Cards placed by hand: p1's children sit either side of p2's, so their
+    // horizontal runs overlap and would read as one family at the same height.
+    const people = ['p1', 'p2', 'k1', 'k2', 'k3', 'k4', 'q'].map((id) => person(id, '1960-01-01'));
+    const rels = [
+      rel('a1', 'parent', 'p1', 'k1'),
+      rel('a4', 'parent', 'p1', 'k4'),
+      rel('b2', 'parent', 'p2', 'k2'),
+      rel('b3', 'parent', 'p2', 'k3'),
+      rel('c', 'parent', 'q', 'k1'), // q isn't p1's partner: k1 keeps one line per parent
+    ];
+    const at = (x: number, y: number) => ({ x, y });
+    const positions = new Map([
+      ['p1', at(0, 0)],
+      ['p2', at(300, 0)],
+      ['q', at(-600, 0)],
+      ['k1', at(0, 236)],
+      ['k2', at(250, 236)],
+      ['k3', at(500, 236)],
+      ['k4', at(750, 236)],
+    ]);
+    const edges = buildEdges(people, rels, { positions, unions: new Map() });
+    const lift = (id: string): number => {
+      const e = edges.find((x) => x.id === id)!;
+      expect(e.type).toBe('parentChild');
+      return (e.data as ParentChildEdgeData).lift;
+    };
+    expect(lift('a1')).toBe(lift('a4'));
+    expect(lift('b2')).toBe(lift('b3'));
+    expect(lift('a1')).not.toBe(lift('b2'));
+    expect(lift('c')).toBe(0); // q's run is clear of the others
   });
 
   it('labels a divorce with both years', () => {

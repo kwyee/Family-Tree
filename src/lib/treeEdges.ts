@@ -24,8 +24,18 @@ export type CoupleEdgeData = {
 export type UnionChildEdgeData = {
   unionX: number;
   unionY: number;
-  /** height of the horizontal run; staggered so two marriages' runs never share one */
+  /** height of the horizontal run; staggered so two families' runs never share one */
   busY: number;
+  adoptive: boolean;
+};
+
+/**
+ * A line from one parent (not part of a couple on record) down to a child. Drawn
+ * from the live card positions, so it follows cards as they move; `lift` raises its
+ * horizontal run above the middle of the gap, staggered like a union's run.
+ */
+export type ParentChildEdgeData = {
+  lift: number;
   adoptive: boolean;
 };
 
@@ -174,7 +184,8 @@ export function buildEdges(
     if (!pos.has(r.person_a) || !pos.has(r.person_b)) continue;
     parentRels.set(r.person_b, [...(parentRels.get(r.person_b) ?? []), r]);
   }
-  const unionKids = new Map<string, { union: { x: number; y: number }; kids: [Relationship, string][] }>();
+  const unionKids = new Map<string, KidGroup>();
+  const soloKids = new Map<string, KidGroup>(); // keyed by parent id
   for (const [child, prs] of parentRels) {
     const [r1, r2] = prs;
     const union =
@@ -182,46 +193,60 @@ export function buildEdges(
         ? unionByPair.get(pk(r1.person_a, r2.person_a))
         : undefined;
     if (union && r1) {
-      const entry = unionKids.get(union.rel.id) ?? { union, kids: [] };
+      const entry = unionKids.get(union.rel.id) ?? {
+        kind: 'union',
+        x: union.x,
+        y: union.y,
+        rowY: union.y - NODE_H / 2,
+        kids: [],
+      };
       entry.kids.push([r1, child]);
       unionKids.set(union.rel.id, entry);
       continue;
     }
     for (const r of prs) {
-      out.push({
-        id: r.id,
-        source: r.person_a,
-        target: child,
-        sourceHandle: 'b',
-        targetHandle: 't',
-        type: 'smoothstep',
-        style: {
-          stroke: 'var(--tree-edge)',
-          strokeWidth: 1.5,
-          strokeDasharray: r.type === 'adoptive_parent' ? '3 4' : undefined,
-        },
-      });
+      const p = pos.get(r.person_a)!;
+      const entry = soloKids.get(r.person_a) ?? {
+        kind: 'solo',
+        x: p.x + NODE_W / 2,
+        y: p.y + NODE_H,
+        rowY: p.y,
+        kids: [],
+      };
+      entry.kids.push([r, child]);
+      soloKids.set(r.person_a, entry);
     }
   }
-  out.push(...unionChildEdges([...unionKids.values()], pos));
+  out.push(...childEdges([...unionKids.values(), ...soloKids.values()], pos));
   return out;
 }
 
 /**
- * One line per child from the union point. Each union's horizontal run gets its own
- * height (greedy interval tracks per row) so children of a first and a second marriage
- * never share a run and read as one family.
+ * Children hanging from one point: a couple's union point, or a single parent's
+ * card bottom when the other parent isn't on record as their partner.
  */
-function unionChildEdges(
-  groups: { union: { x: number; y: number }; kids: [Relationship, string][] }[],
-  pos: LayoutResult['positions']
-): Edge[] {
+type KidGroup = {
+  kind: 'union' | 'solo';
+  x: number;
+  y: number;
+  /** top of the parents' cards; groups on the same row share height tracks */
+  rowY: number;
+  kids: [Relationship, string][];
+};
+
+/**
+ * One line per child from their group's point. Each group's horizontal run gets its
+ * own height (greedy interval tracks per row) so two families' runs never overlap and
+ * read as one: a first and a second marriage, or two single parents whose children
+ * sit side by side.
+ */
+function childEdges(groups: readonly KidGroup[], pos: LayoutResult['positions']): Edge[] {
   const spans = groups.map((g) => {
-    const xs = [g.union.x, ...g.kids.map(([, c]) => (pos.get(c)?.x ?? 0) + NODE_W / 2)];
+    const xs = [g.x, ...g.kids.map(([, c]) => (pos.get(c)?.x ?? 0) + NODE_W / 2)];
     return { g, lo: Math.min(...xs), hi: Math.max(...xs) };
   });
   const rows = new Map<number, typeof spans>();
-  for (const s of spans) rows.set(s.g.union.y, [...(rows.get(s.g.union.y) ?? []), s]);
+  for (const s of spans) rows.set(s.g.rowY, [...(rows.get(s.g.rowY) ?? []), s]);
 
   const out: Edge[] = [];
   for (const row of rows.values()) {
@@ -231,13 +256,30 @@ function unionChildEdges(
       let track = trackEnds.findIndex((end) => end < lo - 8);
       if (track === -1) track = trackEnds.length;
       trackEnds[track] = hi;
+      const lift = track * BUS_STEP;
       for (const [r, child] of g.kids) {
-        const childTop = pos.get(child)?.y ?? g.union.y;
+        const adoptive = r.type === 'adoptive_parent';
+        if (g.kind === 'solo') {
+          const data: ParentChildEdgeData = { lift, adoptive };
+          out.push({
+            id: r.id,
+            source: r.person_a,
+            target: child,
+            sourceHandle: 'b',
+            targetHandle: 't',
+            type: 'parentChild',
+            data,
+          });
+          continue;
+        }
+        // Halfway down the gap between the rows, where a single parent's run sits
+        // too, so both kinds share one set of tracks.
+        const childTop = pos.get(child)?.y ?? g.y;
         const data: UnionChildEdgeData = {
-          unionX: g.union.x,
-          unionY: g.union.y,
-          busY: (g.union.y + childTop) / 2 - track * BUS_STEP,
-          adoptive: r.type === 'adoptive_parent',
+          unionX: g.x,
+          unionY: g.y,
+          busY: (g.rowY + NODE_H + childTop) / 2 - lift,
+          adoptive,
         };
         out.push({ id: r.id, source: r.person_a, target: child, targetHandle: 't', type: 'unionChild', data });
       }
