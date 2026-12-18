@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
-import type { Person, Relationship } from './types';
+import type { HonorificOverride, Person, Relationship } from './types';
 
 /**
  * Undoable tree mutations. Every operation applies its change and records an
@@ -92,6 +92,13 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
       const rels = relationships.filter(
         (r) => r.person_a === person.id || r.person_b === person.id
       );
+      // Deleting a person cascades to their own honorific overrides; keep them for undo.
+      const { data: ovr, error: ovrError } = await supabase
+        .from('honorific_overrides')
+        .select('*')
+        .eq('person_id', person.id);
+      if (ovrError) return fail(ovrError.message);
+      const overrides = (ovr as HonorificOverride[] | null) ?? [];
       const { error } = await supabase.from('people').delete().eq('id', person.id);
       if (error) return fail(error.message);
       record({
@@ -99,6 +106,7 @@ export function createOps(supabase: SupabaseClient, record: RecordFn): TreeOps {
         undo: async () => {
           await reinsertPerson(person);
           if (rels.length) await supabase.from('relationships').insert(rels);
+          if (overrides.length) await supabase.from('honorific_overrides').insert(overrides);
         },
         redo: async () => {
           await supabase.from('people').delete().eq('id', person.id);

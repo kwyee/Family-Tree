@@ -22,6 +22,7 @@ import {
   overrideKey,
   type DisplayHonorific,
 } from '@/lib/kinship/honorific';
+import { effectiveOverride, indexOverrides, type OverrideIndex } from '@/lib/kinship/overrides';
 import { englishKinship } from '@/lib/kinship/english';
 import { buildFamilyGraph, computeLayout } from '@/lib/layout';
 import { buildEdges, exBadges } from '@/lib/treeEdges';
@@ -79,7 +80,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     return true;
   }, []);
   const [focus, setFocus] = useState<Focus | null>(null);
-  const [overrides, setOverrides] = useState<Map<string, HonorificOverride>>(new Map());
+  const [overrides, setOverrides] = useState<OverrideIndex>(new Map());
 
   const reload = useCallback(async () => {
     const {
@@ -120,9 +121,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
       setProfile({ ...DEFAULT_PROFILE, ...rest });
     }
     setRecordingRows((rec.data as Recording[]) ?? []);
-    setOverrides(
-      new Map(((ovr.data as HonorificOverride[]) ?? []).map((o) => [o.term_key, o]))
-    );
+    setOverrides(indexOverrides((ovr.data as HonorificOverride[]) ?? []));
     setLoading(false);
   }, [supabase, treeId]);
 
@@ -263,7 +262,11 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
         hon.set(
           p.id,
           shown.map((h) =>
-            applyHonorificOverride(h, overrides.get(overrideKey(h)), profile.use_cantonese)
+            applyHonorificOverride(
+              h,
+              effectiveOverride(overrides, overrideKey(h), p.id),
+              profile.use_cantonese
+            )
           )
         );
         eng.set(p.id, englishKinship(graph, perspectiveId, p.id, path));
