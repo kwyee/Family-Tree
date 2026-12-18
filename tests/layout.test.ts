@@ -387,4 +387,39 @@ describe('spouse rows', () => {
     expect(uc.x).toBeGreaterThan(xOf(r, 'b') + NODE_W);
     expect(uc.x).toBeLessThan(xOf(r, 'c'));
   });
+
+  // Two single mothers' families joined by one marriage (Chens on one side, Hsus on
+  // the other). Each spouse must sit on their own family's side, whichever one the
+  // ids or birth dates would have put first, so the two families' lines don't cross.
+  it.each([
+    ['hsu', 'chen'],
+    ['chen', 'hsu'],
+  ])('couple turns to face each spouse\'s own family (%s first by id)', (first, second) => {
+    const husband = `${first === 'hsu' ? 'a' : 'b'}_david`;
+    const wife = `${second === 'chen' ? 'b' : 'a'}_tina`;
+    const people = [
+      person('popo', '1920-01-01'),
+      person('nainai', '1920-01-01'),
+      person('peter', '1945-01-01'),
+      person('ahyi', '1946-01-01'),
+      person(wife, '1947-01-01'),
+      person(husband, '1947-01-01'),
+      person('stacy', '1950-01-01'),
+      person('chiente', '1967-01-01'),
+    ];
+    const rels = [
+      ...['peter', 'ahyi', wife].map((c) => rel('parent', 'popo', c)),
+      ...[husband, 'stacy', 'chiente'].map((c) => rel('parent', 'nainai', c)),
+      rel('marriage', husband, wife),
+    ];
+    const r = computeLayout(people, rels, new Set());
+    const chens = ['peter', 'ahyi', wife];
+    const hsus = [husband, 'stacy', 'chiente'];
+    const chenSpan = chens.map((id) => xOf(r, id));
+    const hsuSpan = hsus.map((id) => xOf(r, id));
+    // The families don't interleave: all Chens on one side, all Hsus on the other.
+    const chensLeft = Math.max(...chenSpan) < Math.min(...hsuSpan);
+    const hsusLeft = Math.max(...hsuSpan) < Math.min(...chenSpan);
+    expect(chensLeft || hsusLeft).toBe(true);
+  });
 });

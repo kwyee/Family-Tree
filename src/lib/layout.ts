@@ -506,29 +506,38 @@ export function computeLayout(
       if (!nu) return null;
       return nu.x + (nu.offsets[nu.members.indexOf(id)] ?? 0) + NODE_W / 2;
     };
+    // Where m's line comes down from: their parents' union point when the parents
+    // are a couple, otherwise each visible parent's centre.
+    const parentCenters = (m: string): number[] => {
+      const rel = parentsOf.get(m) ?? [];
+      const [p1, p2] = rel;
+      const union = rel.length === 2 && p1 && p2 ? spouseRel.get(pairKey(p1, p2)) : undefined;
+      const pu = union ? unitOf.get(union.person_a) : undefined;
+      const off = union && pu ? pu.unionOffsets.get(union.id) : undefined;
+      if (pu && off) return [pu.x + off.x];
+      return rel.map(memberCenter).filter((c): c is number => c !== null);
+    };
     // Children line up under their parents' union point (so each marriage's children
     // sit under that marriage), parents over their children.
-    const neighborsCenters = (u: Unit, dir: 'up' | 'down'): number[] => {
-      const cs: number[] = [];
-      for (const m of u.members) {
-        const rel = (dir === 'up' ? parentsOf.get(m) : childrenOf.get(m)) ?? [];
-        const [p1, p2] = rel;
-        const union =
-          dir === 'up' && rel.length === 2 && p1 && p2
-            ? spouseRel.get(pairKey(p1, p2))
-            : undefined;
-        const pu = union ? unitOf.get(union.person_a) : undefined;
-        const off = union && pu ? pu.unionOffsets.get(union.id) : undefined;
-        if (pu && off) {
-          cs.push(pu.x + off.x);
-          continue;
-        }
-        for (const n of rel) {
-          const c = memberCenter(n);
-          if (c !== null) cs.push(c);
-        }
-      }
-      return cs;
+    const neighborsCenters = (u: Unit, dir: 'up' | 'down'): number[] =>
+      u.members.flatMap((m) =>
+        dir === 'up'
+          ? parentCenters(m)
+          : (childrenOf.get(m) ?? []).map(memberCenter).filter((c): c is number => c !== null)
+      );
+    // A plain couple sits with each spouse on their own family's side, so the two
+    // families' lines come down from opposite sides instead of crossing over the
+    // couple. Rows with remarriages keep their left-to-right marriage order.
+    const orientCouple = (u: Unit): void => {
+      const [a, b] = u.members;
+      if (!b || u.members.length !== 2) return;
+      const pull = (m: string, at: number): number =>
+        parentCenters(m).reduce((sum, c) => sum + Math.abs(c - at), 0);
+      const left = u.x + (u.offsets[0] ?? 0) + NODE_W / 2;
+      const right = u.x + (u.offsets[1] ?? 0) + NODE_W / 2;
+      // Both seats mirror each other and the union point stays in the middle,
+      // so swapping the two members is the whole flip.
+      if (pull(b, left) + pull(a, right) < pull(a, left) + pull(b, right)) u.members = [b, a];
     };
 
     for (let iter = 0; iter < 4; iter++) {
@@ -542,6 +551,7 @@ export function computeLayout(
           });
           row.sort((a, b) => scores.get(a)! - scores.get(b)!);
           assignX(row);
+          row.forEach(orientCouple);
         }
       };
       sweep(genKeys.slice(1), 'up'); // order by parents, top to bottom
@@ -565,6 +575,7 @@ export function computeLayout(
           const minX = prev.x + unitWidth(prev) + UNIT_GAP;
           if (cur.x < minX) cur.x = minX;
         }
+        row.forEach(orientCouple);
       }
     }
 

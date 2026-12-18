@@ -1,10 +1,11 @@
 'use client';
 import { memo } from 'react';
 import { BaseEdge, getSmoothStepPath, Position, type Edge, type EdgeProps } from '@xyflow/react';
-import type { CoupleEdgeData, UnionChildEdgeData } from '@/lib/treeEdges';
+import type { CoupleEdgeData, ParentChildEdgeData, UnionChildEdgeData } from '@/lib/treeEdges';
 
 type CoupleFlowEdge = Edge<CoupleEdgeData, 'couple'>;
 type UnionChildFlowEdge = Edge<UnionChildEdgeData, 'unionChild'>;
+type ParentChildFlowEdge = Edge<ParentChildEdgeData, 'parentChild'>;
 
 const LABEL_FILL = 'var(--color-stone-500)';
 
@@ -73,5 +74,39 @@ function UnionChildEdgeInner({ id, data, targetX, targetY, selected }: EdgeProps
   );
 }
 
+/** A child's line from a single parent's card, its run raised by `lift` when it shares a row. */
+function ParentChildEdgeInner({
+  id,
+  data,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  selected,
+}: EdgeProps<ParentChildFlowEdge>) {
+  if (!data) return null;
+  const [path] = getSmoothStepPath({
+    sourceX,
+    sourceY,
+    sourcePosition: Position.Bottom,
+    targetX,
+    targetY,
+    targetPosition: Position.Top,
+    centerY: (sourceY + targetY) / 2 - data.lift,
+  });
+  return (
+    <BaseEdge
+      id={id}
+      path={path}
+      style={{
+        stroke: 'var(--tree-edge)',
+        strokeWidth: selected ? 2.5 : 1.5,
+        strokeDasharray: data.adoptive ? '3 4' : undefined,
+      }}
+    />
+  );
+}
+
 export const CoupleEdge = memo(CoupleEdgeInner);
 export const UnionChildEdge = memo(UnionChildEdgeInner);
+export const ParentChildEdge = memo(ParentChildEdgeInner);
