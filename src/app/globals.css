@@ -8,7 +8,7 @@
   color-scheme: light dark;
   --tree-edge: var(--color-stone-400);
   --tree-grid: var(--color-stone-200);
-  --tree-spouse-edge: oklch(64.5% 0.246 16.439); /* rose-500 */
+  --tree-spouse-edge: oklch(74% 0.13 350); /* soft pink */
 }
 
 /*
@@ -64,6 +64,6 @@
 
     --tree-edge: oklch(55% 0.012 56.259);
     --tree-grid: oklch(27% 0.007 34.298);
-    --tree-spouse-edge: oklch(71.2% 0.194 13.428); /* rose-400 */
+    --tree-spouse-edge: oklch(80% 0.1 350); /* soft pink */
   }
 }
