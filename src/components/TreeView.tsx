@@ -36,6 +36,7 @@ import {
   serializeFolds,
 } from '@/lib/folds';
 import { buildSearchIndex } from '@/lib/search';
+import { loadViewAs, saveViewAs } from '@/lib/viewAs';
 import { formatHonorific } from '@/lib/format';
 import { TreeCanvas, type Focus } from './TreeCanvas';
 import type { PersonFlowNode } from './PersonNode';
@@ -70,6 +71,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   // Folded cards (parents, siblings and descendants hidden), saved per tree and user.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const foldsLoaded = useRef(false);
+  const viewAsLoaded = useRef(false);
   const [toast, setToast] = useState<{ message: string; undo: () => void } | null>(null);
   const [selection, setSelection] = useState<Selection>(null);
   // Returns false when the user keeps their unsaved changes (callers skip focus etc).
@@ -96,6 +98,10 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
         // storage unavailable (private mode, blocked): start unfolded
       }
       setCollapsed(new Set(parseFolds(raw)));
+    }
+    if (user && !viewAsLoaded.current) {
+      viewAsLoaded.current = true;
+      setViewAsId(loadViewAs(treeId, user.id));
     }
     const [p, r, m, prof, rec, ovr] = await Promise.all([
       supabase.from('people').select('*').eq('tree_id', treeId).order('birth_date'),
@@ -275,14 +281,16 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
     return { honorifics: hon, english: eng };
   }, [graph, perspectiveId, visiblePeople, profile.use_cantonese, profile.short_titles, overrides]);
 
-  // First frame: center on "you" so the tree opens with your own honorific
-  // context instead of a zoomed-out (or clipped) whole-tree fit.
+  // First frame: center on the perspective person ("you", or a restored "view
+  // as") so the tree opens with their honorific context instead of a zoomed-out
+  // (or clipped) whole-tree fit. Folds never hide them, but can hide "you".
   const didInitialFocus = useRef(false);
   const initialFocusId = useMemo(
-    () => (myMeId && visiblePeople.some((p) => p.id === myMeId) ? myMeId : null),
-    [myMeId, visiblePeople]
+    () =>
+      perspectiveId && visiblePeople.some((p) => p.id === perspectiveId) ? perspectiveId : null,
+    [perspectiveId, visiblePeople]
   );
-  // After the canvas initializes (its fitView has applied), glide in to "you".
+  // After the canvas initializes (its fitView has applied), glide in to them.
   const onCanvasReady = useCallback(() => {
     if (didInitialFocus.current) return;
     didInitialFocus.current = true;
@@ -458,8 +466,12 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
   // Temporary lens: recompute honorifics from another person's seat.
   // "Me" itself is fixed at invite time and never changes.
   const viewAs = useCallback(
-    (personId: string) => setViewAsId(personId === myMeId ? null : personId),
-    [myMeId]
+    (personId: string | null) => {
+      const next = personId === myMeId ? null : personId;
+      setViewAsId(next);
+      if (userId) saveViewAs(treeId, userId, next);
+    },
+    [myMeId, treeId, userId]
   );
 
   // Owner bootstrap: the first person you create becomes "you" (permanently).
@@ -575,7 +587,7 @@ export function TreeView({ treeId, treeName }: { treeId: string; treeName: strin
           <span className="pointer-events-auto flex items-center gap-2 rounded-full bg-amber-100 px-3 py-1.5 text-xs text-amber-800 shadow-sm">
             Viewing as <b>{displayName(viewAsPerson)}</b>
             <button
-              onClick={() => setViewAsId(null)}
+              onClick={() => viewAs(null)}
               className="rounded-full bg-amber-200 px-2 py-0.5 font-medium hover:bg-amber-300"
               title="Back to your own perspective"
             >
