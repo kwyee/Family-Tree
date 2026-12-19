@@ -32,12 +32,55 @@ export type PersonFlowNode = Node<PersonNodeData, 'person'>;
 /** Middle of a card at its minimum height (NODE_H). */
 const SPOUSE_HANDLE_TOP = NODE_H / 2;
 
+/** Memorial ring (echoes 黑框 photos): dark in light mode, light in dark mode. */
+const MEMORIAL_RING = 'ring-[3px] ring-stone-800';
+
+/**
+ * Mid zoom: the photo and a large honorific. The name would be too small to read
+ * here, so it moves to the tooltip, unless there is no honorific to show instead.
+ */
+function CompactBody({ data, deceased }: { data: PersonNodeData; deceased: boolean }) {
+  const { person: p, honorific: h, isMe, photoUrl } = data;
+  const name = [p.name_zh, p.name_en].filter(Boolean).join(' ');
+  const text = h?.hanzi ?? (isMe ? '我 me' : p.name_zh || p.name_en);
+  const color = h
+    ? 'font-medium text-rose-700'
+    : isMe
+      ? 'font-medium text-amber-600'
+      : p.placeholder
+        ? 'italic text-stone-400'
+        : 'font-semibold';
+  return (
+    <div
+      className="flex flex-1 items-center justify-center gap-2"
+      title={h ? `${name}\n${h.full ? `Full title: ${h.full}` : h.hanzi}` : name}
+    >
+      {photoUrl && (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={photoUrl}
+          alt=""
+          className={`h-14 w-14 shrink-0 rounded-lg object-cover ${
+            deceased ? `opacity-70 grayscale ${MEMORIAL_RING}` : 'ring-1 ring-stone-200'
+          }`}
+        />
+      )}
+      {/* Two lines at most, so a long name or term never grows the card. */}
+      <div
+        className={`line-clamp-2 min-w-0 break-keep wrap-anywhere text-2xl leading-tight ${
+          photoUrl ? 'flex-1' : 'text-center'
+        } ${color}`}
+      >
+        {text}
+      </div>
+    </div>
+  );
+}
+
 function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
   const zoom = useStore((s) => s.transform[2]);
   const { person: p, honorific: h, english, isMe } = data;
   const deceased = isDeceased(p);
-  // Memorial ring (echoes 黑框 photos): dark in light mode, light in dark mode.
-  const memorialRing = 'ring-[3px] ring-stone-800';
 
   const handles = (
     <>
@@ -78,7 +121,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <img
             src={data.photoUrl}
             alt={initial}
-            className={`h-16 w-16 rounded-full object-cover ${deceased ? `opacity-60 grayscale ${memorialRing}` : ''} ${
+            className={`h-16 w-16 rounded-full object-cover ${deceased ? `opacity-60 grayscale ${MEMORIAL_RING}` : ''} ${
               isMe ? 'ring-4 ring-amber-400' : ''
             } ${selected ? 'ring-4 ring-amber-300' : ''}`}
           />
@@ -94,7 +137,7 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           <div
             className={`flex h-16 w-16 items-center justify-center rounded-full text-2xl font-semibold ${
               isMe ? 'bg-amber-400 text-white' : deceased ? 'bg-stone-300 text-stone-600' : 'bg-stone-700 text-white'
-            } ${deceased ? memorialRing : ''} ${selected ? 'ring-4 ring-amber-300' : ''}`}
+            } ${deceased ? MEMORIAL_RING : ''} ${selected ? 'ring-4 ring-amber-300' : ''}`}
           >
             {initial}
           </div>
@@ -155,82 +198,84 @@ function PersonNodeInner({ data, selected }: NodeProps<PersonFlowNode>) {
           已故
         </span>
       )}
-      <div className="flex items-start justify-between gap-1">
-        {data.photoUrl && !compact && (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={data.photoUrl}
-            alt=""
-            className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ${
-              deceased ? `opacity-70 grayscale ${memorialRing}` : 'ring-1 ring-stone-200'
-            }`}
-          />
-        )}
-        <div className="min-w-0 flex-1">
-          <div
-            title={[p.name_zh, p.name_en].filter(Boolean).join(' ')}
-            className={`truncate text-sm leading-tight ${
-              p.placeholder ? 'italic font-normal text-stone-400' : 'font-semibold'
-            }`}
-          >
-            {p.name_zh && <span className="mr-1">{p.name_zh}</span>}
-            {(!compact || !p.name_zh) && (
-              <span className={p.placeholder ? '' : 'text-stone-600 font-normal'}>{p.name_en}</span>
+      {compact ? (
+        <CompactBody data={data} deceased={deceased} />
+      ) : (
+        <>
+          <div className="flex items-start justify-between gap-1">
+            {data.photoUrl && (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={data.photoUrl}
+                alt=""
+                className={`mt-0.5 h-11 w-11 shrink-0 rounded-lg object-cover ${
+                  deceased ? `opacity-70 grayscale ${MEMORIAL_RING}` : 'ring-1 ring-stone-200'
+                }`}
+              />
+            )}
+            <div className="min-w-0 flex-1">
+              <div
+                title={[p.name_zh, p.name_en].filter(Boolean).join(' ')}
+                className={`truncate text-sm leading-tight ${
+                  p.placeholder ? 'italic font-normal text-stone-400' : 'font-semibold'
+                }`}
+              >
+                {p.name_zh && <span className="mr-1">{p.name_zh}</span>}
+                <span className={p.placeholder ? '' : 'text-stone-600 font-normal'}>{p.name_en}</span>
+              </div>
+              {h ? (
+                <div className="mt-0.5 leading-tight">
+                  {/* keep-all: wrap only at the spaces around "·", never mid-term;
+                      wrap-anywhere still breaks a single term too wide for the card. */}
+                  <span
+                    className="break-keep wrap-anywhere text-base font-medium text-rose-700"
+                    title={h.full ? `Full title: ${h.full}` : undefined}
+                  >
+                    {h.hanzi}
+                  </span>
+                  {h.pinyin && (
+                    <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
+                  )}
+                  {english && (
+                    <div className="truncate text-[10px] text-stone-500" title={capitalize(english)}>
+                      {capitalize(english)}
+                    </div>
+                  )}
+                </div>
+              ) : isMe ? (
+                <div className="mt-0.5 text-base font-medium text-amber-600">我 me</div>
+              ) : null}
+            </div>
+            {h && (
+              <AudioButton
+                text={h.speak}
+                recordingPath={data.recordingPath}
+                voiceGender={data.voiceGender}
+                cantonese={data.cantonese}
+                size="sm"
+              />
             )}
           </div>
-          {h ? (
-            <div className="mt-0.5 leading-tight">
-              {/* keep-all: wrap only at the spaces around "·", never mid-term;
-                  wrap-anywhere still breaks a single term too wide for the card. */}
-              <span
-                className="break-keep wrap-anywhere text-base font-medium text-rose-700"
-                title={h.full ? `Full title: ${h.full}` : undefined}
+          <div className="mt-auto flex items-center justify-between pt-0.5 text-[10px] text-stone-400">
+            <span>{formatDates(p)}</span>
+            {data.canCollapse && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  data.onToggleCollapse(p.id);
+                }}
+                className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-600 hover:bg-stone-200"
+                title={
+                  data.isCollapsed
+                    ? 'Show hidden family'
+                    : 'Hide parents, siblings and descendants'
+                }
               >
-                {h.hanzi}
-              </span>
-              {!compact && h.pinyin && (
-                <span className="ml-1 text-xs text-rose-500">{h.pinyin}</span>
-              )}
-              {!compact && english && (
-                <div className="truncate text-[10px] text-stone-500" title={capitalize(english)}>
-                  {capitalize(english)}
-                </div>
-              )}
-            </div>
-          ) : isMe ? (
-            <div className="mt-0.5 text-base font-medium text-amber-600">我 me</div>
-          ) : null}
-        </div>
-        {h && !compact && (
-          <AudioButton
-            text={h.speak}
-            recordingPath={data.recordingPath}
-            voiceGender={data.voiceGender}
-            cantonese={data.cantonese}
-            size="sm"
-          />
-        )}
-      </div>
-      {!compact && (
-        <div className="mt-auto flex items-center justify-between pt-0.5 text-[10px] text-stone-400">
-          <span>{formatDates(p)}</span>
-          {data.canCollapse && (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                data.onToggleCollapse(p.id);
-              }}
-              className="rounded bg-stone-100 px-1.5 py-0.5 text-stone-600 hover:bg-stone-200"
-              title={
-                data.isCollapsed
-                  ? 'Show hidden family'
-                  : 'Hide parents, siblings and descendants'
-              }
-            >
-              {data.isCollapsed ? '▸ Expand' : '▾ Collapse'}
-            </button>
-          )}
-        </div>
+                {data.isCollapsed ? '▸ Expand' : '▾ Collapse'}
+              </button>
+            )}
+          </div>
+        </>
       )}
     </div>
   );
