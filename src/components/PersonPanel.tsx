@@ -3,9 +3,10 @@ import { useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { createClient } from '@/lib/supabase/client';
 import type { TreeOps } from '@/lib/ops';
-import type { Person, Relationship, Profile, Gender, HonorificOverride } from '@/lib/types';
+import type { Person, Relationship, Profile, Gender } from '@/lib/types';
 import { displayName } from '@/lib/types';
 import { fillHonorificForms, type DisplayHonorific } from '@/lib/kinship/honorific';
+import { findOverrides, type OverrideIndex, type TermOverrides } from '@/lib/kinship/overrides';
 import { formatHonorific } from '@/lib/format';
 import { romanizeName } from '@/lib/nameRomanization';
 import { mergePeople } from '@/lib/merge';
@@ -38,8 +39,8 @@ interface PersonPanelProps {
   hiddenPeople: Person[];
   relationships: Relationship[];
   honorifics: DisplayHonorific[];
-  /** the tree's honorific word overrides, keyed by original simplified term */
-  overrides: Map<string, HonorificOverride>;
+  /** the tree's honorific word overrides, tree-wide and per person */
+  overrides: OverrideIndex;
   english: string | null;
   profile: Pick<Profile, 'show_pinyin' | 'show_traditional' | 'show_simplified' | 'show_cousin_removed'>;
   canEdit: boolean;
@@ -243,7 +244,8 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
           </p>
           {honorifics.map((h) => {
             const d = formatHonorific(h, profile);
-            const overridden = props.overrides.has(h.origKey);
+            const existing = findOverrides(props.overrides, h.origKey, p.id);
+            const overridden = !!(existing.person ?? existing.tree);
             return (
               <div key={h.origKey} className="py-0.5">
                 <div className="flex items-center gap-2">
@@ -275,9 +277,11 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
                         setOverrideEditing((cur) => (cur === h.origKey ? null : h.origKey))
                       }
                       title={
-                        overridden
-                          ? 'This family uses a custom word — edit it'
-                          : 'Use a different word for this in your family'
+                        existing.person
+                          ? `${displayName(p)} has a custom word — edit it`
+                          : existing.tree
+                            ? 'This family uses a custom word — edit it'
+                            : 'Use a different word for this in your family'
                       }
                       className={`text-xs underline decoration-dotted ${
                         overridden ? 'text-amber-600' : 'text-rose-400 hover:text-rose-600'
@@ -290,8 +294,9 @@ function ViewMode(props: PersonPanelProps & { startEdit: () => void }) {
                 {overrideEditing === h.origKey && (
                   <OverrideEditor
                     treeId={treeId}
+                    person={p}
                     honorific={h}
-                    existing={props.overrides.get(h.origKey) ?? null}
+                    existing={existing}
                     onDone={() => {
                       setOverrideEditing(null);
                       props.onChanged();
@@ -575,30 +580,54 @@ function MergeForm({
   );
 }
 
+type OverrideForm = ReturnType<typeof fillHonorificForms>;
+type OverrideScope = 'person' | 'tree';
+
+/** The words the editor starts from for a scope, until the user types. */
+function initialOverrideForm(
+  scope: OverrideScope,
+  honorific: DisplayHonorific,
+  existing: TermOverrides
+): OverrideForm {
+  const row = scope === 'person' ? (existing.person ?? existing.tree) : existing.tree;
+  if (row) {
+    const { traditional, simplified, pinyin, jyutping } = row;
+    return { traditional, simplified, pinyin, jyutping };
+  }
+  // `honorific` already shows this person's own word, which isn't the family's.
+  if (existing.person) return fillHonorificForms({ simplified: honorific.origKey });
+  const { traditional, simplified } = honorific;
+  return { traditional, simplified, pinyin: '', jyutping: '' };
+}
+
 /**
- * Editor for a per-family honorific word override. Type either hanzi form and
- * the other script plus pinyin and jyutping fill in automatically (still
- * editable). Recordings and TTS follow the new word.
+ * Editor for an honorific word override, for this person or for everyone with
+ * the same computed term. Type either hanzi form and the other script plus
+ * pinyin and jyutping fill in automatically (still editable). Recordings and
+ * TTS follow the new word.
  */
 function OverrideEditor({
   treeId,
+  person,
   honorific,
   existing,
   onDone,
   onCancel,
 }: {
   treeId: string;
+  person: Person;
   honorific: DisplayHonorific;
-  existing: HonorificOverride | null;
+  existing: TermOverrides;
   onDone: () => void;
   onCancel: () => void;
 }) {
-  const [f, setF] = useState({
-    traditional: existing?.traditional ?? honorific.traditional,
-    simplified: existing?.simplified ?? honorific.simplified,
-    pinyin: existing?.pinyin ?? '',
-    jyutping: existing?.jyutping ?? '',
-  });
+  const [scope, setScope] = useState<OverrideScope>('person');
+  // null until the user types, so switching scope shows that scope's saved word
+  // but never discards typing.
+  const [draft, setDraft] = useState<OverrideForm | null>(null);
+  const f = draft ?? initialOverrideForm(scope, honorific, existing);
+  const saved = existing[scope];
+  const name = displayName(person);
   const [busy, setBusy] = useState(false);
 
   // Editing a hanzi field re-derives the other script and both romanizations.
@@ -606,7 +635,7 @@ function OverrideEditor({
     const filled = fillHonorificForms(
       which === 'traditional' ? { traditional: value } : { simplified: value }
     );
-    setF({ ...filled, [which]: value });
+    setDraft({ ...filled, [which]: value });
   };
 
   const save = async () => {
@@ -616,6 +645,7 @@ function OverrideEditor({
     });
     const row = {
       tree_id: treeId,
+      person_id: scope === 'person' ? person.id : null,
       term_key: honorific.origKey,
       traditional: f.traditional.trim() || filled.traditional,
       simplified: f.simplified.trim() || filled.simplified,
@@ -629,19 +659,19 @@ function OverrideEditor({
     setBusy(true);
     const { error } = await createClient()
       .from('honorific_overrides')
-      .upsert(row, { onConflict: 'tree_id,term_key' });
+      .upsert(row, { onConflict: 'tree_id,term_key,person_id' });
     setBusy(false);
     if (error) alert(error.message);
     else onDone();
   };
 
   const remove = async () => {
-    if (!existing) return onCancel();
+    if (!saved) return onCancel();
     setBusy(true);
     const { error } = await createClient()
       .from('honorific_overrides')
       .delete()
-      .eq('id', existing.id);
+      .eq('id', saved.id);
     setBusy(false);
     if (error) alert(error.message);
     else onDone();
@@ -653,10 +683,37 @@ function OverrideEditor({
   return (
     <div className="mt-1 space-y-2 rounded-lg border border-rose-200 bg-white p-2">
       <p className="text-[11px] text-stone-500">
-        Your family says it differently? Replace <b>{honorific.origKey}</b> everywhere in this
-        family tree. Type the characters — the rest fills in automatically. Recordings and
-        playback follow the new word.
+        Your family says it differently? Type the characters — the rest fills in automatically.
+        Recordings and playback follow the new word.
       </p>
+      <fieldset className="space-y-1 text-xs text-stone-700">
+        <legend className={lbl}>Use it for</legend>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="override-scope"
+            checked={scope === 'person'}
+            onChange={() => setScope('person')}
+          />
+          <span>Just {name}</span>
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="radio"
+            name="override-scope"
+            checked={scope === 'tree'}
+            onChange={() => setScope('tree')}
+          />
+          <span>
+            Everyone called <b>{honorific.origKey}</b>
+          </span>
+        </label>
+        {scope === 'tree' && existing.person && (
+          <p className="text-[11px] text-amber-700">
+            {name} keeps their own word, {existing.person.traditional}, until you remove it.
+          </p>
+        )}
+      </fieldset>
       <div className="grid grid-cols-2 gap-2">
         <label>
           <span className={lbl}>Traditional 繁</span>
@@ -679,7 +736,7 @@ function OverrideEditor({
           <input
             className={input}
             value={f.pinyin}
-            onChange={(e) => setF({ ...f, pinyin: e.target.value })}
+            onChange={(e) => setDraft({ ...f, pinyin: e.target.value })}
           />
         </label>
         <label>
@@ -687,7 +744,7 @@ function OverrideEditor({
           <input
             className={input}
             value={f.jyutping}
-            onChange={(e) => setF({ ...f, jyutping: e.target.value })}
+            onChange={(e) => setDraft({ ...f, jyutping: e.target.value })}
           />
         </label>
       </div>
@@ -697,9 +754,9 @@ function OverrideEditor({
           disabled={busy}
           className="rounded-full bg-stone-900 px-3 py-1 text-xs font-medium text-white disabled:opacity-40"
         >
-          {busy ? 'Saving…' : 'Save for family'}
+          {busy ? 'Saving…' : 'Save'}
         </button>
-        {existing && (
+        {saved && (
           <button onClick={remove} disabled={busy} className="rounded-full px-2 text-xs text-red-600">
             Remove override
           </button>

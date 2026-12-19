@@ -104,8 +104,21 @@ export default function TreeSettingsPage({ params }: { params: Promise<{ id: str
     load();
   };
 
+  /** Who a person-specific override is for; null when it applies to everyone. */
+  const overrideFor = (o: HonorificOverride): string | null => {
+    if (!o.person_id) return null;
+    const p = people.find((x) => x.id === o.person_id);
+    return p ? pickerName(p) : 'one person';
+  };
+
   const removeOverride = async (o: HonorificOverride) => {
-    if (!confirm(`Remove the override for ${o.term_key} (shown as ${o.traditional})?`)) return;
+    const who = overrideFor(o);
+    if (
+      !confirm(
+        `Remove the override for ${o.term_key} (shown as ${o.traditional}${who ? `, only for ${who}` : ''})?`
+      )
+    )
+      return;
     const { error } = await supabase.from('honorific_overrides').delete().eq('id', o.id);
     if (error) alert(error.message);
     else load();
@@ -296,10 +309,13 @@ export default function TreeSettingsPage({ params }: { params: Promise<{ id: str
           <h2 className="mb-1 font-semibold">Honorific overrides</h2>
           <p className="mb-3 text-sm text-stone-500">
             Words this family says differently. Set them from any person&apos;s panel (the ✎ next
-            to an honorific); recordings and playback follow the custom word.
+            to an honorific), for that person or for everyone with the same honorific; recordings
+            and playback follow the custom word.
           </p>
           <ul className="divide-y divide-stone-100 text-sm">
-            {overrides.map((o) => (
+            {overrides.map((o) => {
+              const who = overrideFor(o);
+              return (
               <li key={o.id} className="flex items-center justify-between py-2">
                 <span>
                   <span className="text-stone-400">{o.term_key} →</span>{' '}
@@ -308,6 +324,9 @@ export default function TreeSettingsPage({ params }: { params: Promise<{ id: str
                   <span className="ml-2 text-xs text-stone-400">
                     {o.pinyin}
                     {o.jyutping && ` · ${o.jyutping}`}
+                  </span>
+                  <span className="ml-2 rounded-full bg-stone-100 px-2 py-0.5 text-xs text-stone-500">
+                    {who ? `only ${who}` : 'everyone'}
                   </span>
                 </span>
                 {canEdit && (
@@ -319,7 +338,8 @@ export default function TreeSettingsPage({ params }: { params: Promise<{ id: str
                   </button>
                 )}
               </li>
-            ))}
+              );
+            })}
           </ul>
         </section>
       )}

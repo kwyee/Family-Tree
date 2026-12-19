@@ -70,6 +70,10 @@ emails land in Mailpit at http://127.0.0.1:54324. Demo family:
 - Honorific languages: Mandarin (default) and Cantonese via relationship.js's 广东 mode
   (registered in src/lib/kinship/honorific.ts; profile flag `use_cantonese` switches terms,
   jyutping romanization via to-jyutping, and zh-HK TTS voice preference)
+- Honorific overrides (`honorific_overrides`): keyed by computed full term plus optional
+  `person_id` (null = everyone with that term); a person's own row wins
+  (src/lib/kinship/overrides.ts). The term stays in the key so an override never changes
+  what a viewer with a different computed term sees
 - Adding a sibling to someone with no parent on record auto-creates a placeholder
   parent ("Parent of X and Y", people.placeholder=true, gender null) linking both, as
   one undoable step (ops.addRelative helperPersonRows). Placeholders render dashed/

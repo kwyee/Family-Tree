@@ -81,10 +81,12 @@ export interface Recording {
   created_at: string;
 }
 
-/** Per-tree replacement for a computed honorific term (e.g. 外公 → 阿公). */
+/** Replacement for a computed honorific term (e.g. 外公 → 阿公), tree-wide or for one person. */
 export interface HonorificOverride {
   id: string;
   tree_id: string;
+  /** the one person this applies to; null = everyone with that term */
+  person_id: string | null;
   /** simplified form of the computed term being overridden */
   term_key: string;
   traditional: string;
